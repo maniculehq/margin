@@ -5,7 +5,7 @@ import { drizzle } from "drizzle-orm/node-postgres"
 import { migrate } from "drizzle-orm/node-postgres/migrator"
 import { Client } from "pg"
 import { afterAll, beforeAll, expect, test, vi } from "vitest"
-import { createDb, db, schema } from "@/db"
+import { createDb, db, readOnReplica, schema } from "@/db"
 import { pageBodyFor, resolveDocsContext } from "@/lib/source"
 import { hasDocsDb, requestFor } from "./context"
 import { siteHost } from "./site-hosts"
@@ -51,11 +51,13 @@ afterAll(async () => {
     )
 })
 
-/** One live site serving one version of one page titled `title`. */
+/** One live site serving one version of one page titled `title`, with the
+ *  version's meta unless `meta` is false. */
 async function seedVersion(
     client: ReturnType<typeof createDb>,
     ids: { siteId: string; versionId: string; slug: string },
     title: string,
+    meta = true,
 ) {
     await client.transaction(async (transaction) => {
         await transaction.insert(schema.docsSite).values({
@@ -92,6 +94,13 @@ async function seedVersion(
             toc: [],
             lastModified: new Date("2026-09-01T00:00:00.000Z"),
         })
+        if (meta)
+            await transaction.insert(schema.docsMeta).values({
+                id: randomUUID(),
+                versionId: ids.versionId,
+                path: "meta.json",
+                data: { pages: ["index"] },
+            })
         await transaction
             .update(schema.docsSite)
             .set({ currentVersionId: ids.versionId })
@@ -133,5 +142,73 @@ test.skipIf(!hasDocsDb)(
         expect(ctx.allPages.map((page) => page.data.pageTitle)).toEqual([
             "Replica copy",
         ])
+    },
+)
+
+test.skipIf(!hasDocsDb)(
+    "reads a version from the primary while the replica shows its pages but not its meta",
+    async () => {
+        if (!replica) throw new Error("replica database not created")
+        const ids = newIds()
+        await seedVersion(db, ids, "Primary copy")
+        await seedVersion(replica, ids, "Replica copy", false)
+
+        const ctx = await resolveDocsContext(requestFor(siteHost(ids.slug)))
+
+        expect(ctx.allPages.map((page) => page.data.pageTitle)).toEqual([
+            "Primary copy",
+        ])
+    },
+)
+
+test.skipIf(!hasDocsDb)(
+    "reads the primary at once while every replica connection is busy",
+    async () => {
+        if (!replica) throw new Error("replica database not created")
+        const ids = newIds()
+        await seedVersion(db, ids, "Primary copy")
+        await seedVersion(replica, ids, "Replica copy")
+        const connections = Number(process.env.DATABASE_POOL_MAX ?? 2)
+        const sleeping = Array.from({ length: connections }, () =>
+            readOnReplica(
+                (client) => client.execute(sql`select pg_sleep(3)`),
+                () => false,
+            ),
+        )
+        await vi.waitFor(
+            async () => {
+                const busy = await replica?.execute(
+                    sql`select count(*)::int as n from pg_stat_activity where application_name = 'margin-replica' and query like '%pg_sleep%' and state = 'active'`,
+                )
+                expect(busy?.rows[0]?.n).toBe(connections)
+            },
+            { timeout: 2_000, interval: 50 },
+        )
+
+        const ctx = await resolveDocsContext(requestFor(siteHost(ids.slug)))
+
+        expect(ctx.allPages.map((page) => page.data.pageTitle)).toEqual([
+            "Primary copy",
+        ])
+        await Promise.all(sleeping)
+    },
+)
+
+test.skipIf(!hasDocsDb)(
+    "throws a query error the primary would raise too instead of rereading it there",
+    async () => {
+        const table = `primary_only_${randomUUID().replaceAll("-", "")}`
+        await db.execute(sql.raw(`create table ${table} (id int)`))
+        try {
+            await expect(
+                readOnReplica(
+                    (client) =>
+                        client.execute(sql.raw(`select id from ${table}`)),
+                    () => false,
+                ),
+            ).rejects.toMatchObject({ cause: { code: "42P01" } })
+        } finally {
+            await db.execute(sql.raw(`drop table ${table}`))
+        }
     },
 )

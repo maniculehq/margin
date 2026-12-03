@@ -507,8 +507,11 @@ const versionContent = new LRUCache<
     max: 64,
     ignoreFetchAbort: true,
     fetchMethod: async (_key, _stale, { context: { siteId, versionId } }) => {
-        // A version's pages and meta commit together, so a replica either
-        // holds both or (for a version published a moment ago) neither.
+        // A version's pages and meta commit together, but the two reads take
+        // separate snapshots: while a replica replays the publish, one may
+        // see it and the other not. A result missing either is read again on
+        // the primary (a version with no meta rows builds from the primary,
+        // once per instance, and is memoized like any other).
         const [pages, metas] = await readOnReplica(
             (client) =>
                 Promise.all([
@@ -541,7 +544,8 @@ const versionContent = new LRUCache<
                         .from(schema.docsMeta)
                         .where(eq(schema.docsMeta.versionId, versionId)),
                 ]),
-            ([rows]) => rows.length === 0,
+            ([pageRows, metaRows]) =>
+                pageRows.length === 0 || metaRows.length === 0,
         )
         // First row wins, like the `limit 1` lookups these replace.
         const byServedUrl = new Map<string, VersionPageRow>()
@@ -1508,9 +1512,8 @@ async function buildSiteHead(request: Request): Promise<DocsHead> {
             .limit(1)
         // The gate names one version, whose artifact columns never change
         // once written: they come from the replica, or from the primary
-        // for a version the replica has not replayed yet. A version deleted
-        // since the gate serves nothing, as above.
-        const [row] = gated
+        // for a version the replica has not replayed yet.
+        const byId = gated
             ? await readOnReplica(
                   (client) =>
                       client
@@ -1521,6 +1524,25 @@ async function buildSiteHead(request: Request): Promise<DocsHead> {
                   (found) => found.length === 0,
               )
             : []
+        // A rebuild that replaced the gated version since the gate leaves no
+        // row by id: re-resolve the selection and its artifacts together, in
+        // one statement on the primary, so the replacement serves.
+        const [row] =
+            byId.length > 0
+                ? byId
+                : await db
+                      .select(versionSelection)
+                      .from(schema.docsContentVersion)
+                      .innerJoin(schema.docsSite, selected.join)
+                      .where(
+                          versionSelector === "current"
+                              ? selected.where
+                              : and(
+                                    selected.where,
+                                    eq(schema.docsContentVersion.id, versionId),
+                                ),
+                      )
+                      .limit(1)
         versionId = row?.id ?? null
         if (row) {
             parsed = parseVersionArtifacts(row)
