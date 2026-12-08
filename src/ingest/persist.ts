@@ -470,12 +470,17 @@ export async function persistDocsVersion(
                         toc: page.toc,
                         openapiProps: page.openapiProps,
                         lastModified,
-                        // A path new to this version is published now, and
-                        // never after it was last modified (a rewritten
+                        // A path the served version lacks is published now,
+                        // and never after it was last modified (a rewritten
                         // history can date a page earlier).
                         // ponytail: a first ingest dates each page by its
                         // last commit, not its first; read
-                        // `git log --diff-filter=A` if that matters.
+                        // `git log --diff-filter=A` if that matters. A page
+                        // removed and restored dates from its return: stored
+                        // versions cannot say when it first went live (cleanup
+                        // deletes them, and unreleased builds hold pages that
+                        // never did), so keep a per-site path table written
+                        // when a version goes live if that matters.
                         publishedAt:
                             previous && previous.publishedAt < lastModified
                                 ? previous.publishedAt
