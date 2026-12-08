@@ -298,6 +298,7 @@ export async function persistDocsVersion(
                           string | null
                       >`encode(sha256(convert_to(${schema.docsPage.agentMarkdown}, 'UTF8')), 'hex')`,
                       lastModified: schema.docsPage.lastModified,
+                      publishedAt: schema.docsPage.publishedAt,
                   })
                   .from(schema.docsPage)
                   .where(eq(schema.docsPage.versionId, previousVersionId))
@@ -422,6 +423,25 @@ export async function persistDocsVersion(
             await tx.insert(schema.docsPage).values(
                 slice.map((page) => {
                     const previous = previousByPath.get(page.path)
+                    const lastModified =
+                        input.pageDates?.get(page.path) ??
+                        (previous &&
+                        previous.sourceSha256 ===
+                            createHash("sha256")
+                                .update(page.source, "utf8")
+                                .digest("hex") &&
+                        previous.renditionSha256 ===
+                            createHash("sha256")
+                                .update(page.processedMarkdown, "utf8")
+                                .digest("hex") &&
+                        previous.agentSha256 ===
+                            (page.agentMarkdown === null
+                                ? null
+                                : createHash("sha256")
+                                      .update(page.agentMarkdown, "utf8")
+                                      .digest("hex"))
+                            ? previous.lastModified
+                            : stampedAt)
                     return {
                         id: randomUUID(),
                         versionId,
@@ -449,25 +469,17 @@ export async function persistDocsVersion(
                         structuredData: page.structuredData,
                         toc: page.toc,
                         openapiProps: page.openapiProps,
-                        lastModified:
-                            input.pageDates?.get(page.path) ??
-                            (previous &&
-                            previous.sourceSha256 ===
-                                createHash("sha256")
-                                    .update(page.source, "utf8")
-                                    .digest("hex") &&
-                            previous.renditionSha256 ===
-                                createHash("sha256")
-                                    .update(page.processedMarkdown, "utf8")
-                                    .digest("hex") &&
-                            previous.agentSha256 ===
-                                (page.agentMarkdown === null
-                                    ? null
-                                    : createHash("sha256")
-                                          .update(page.agentMarkdown, "utf8")
-                                          .digest("hex"))
-                                ? previous.lastModified
-                                : stampedAt),
+                        lastModified,
+                        // A path new to this version is published now, and
+                        // never after it was last modified (a rewritten
+                        // history can date a page earlier).
+                        // ponytail: a first ingest dates each page by its
+                        // last commit, not its first; read
+                        // `git log --diff-filter=A` if that matters.
+                        publishedAt:
+                            previous && previous.publishedAt < lastModified
+                                ? previous.publishedAt
+                                : lastModified,
                     }
                 }),
             )
