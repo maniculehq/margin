@@ -190,8 +190,8 @@ export const docsPage = pgTable(
          */
         lastModified: timestamp("last_modified", { mode: "date" }).notNull(),
         /**
-         * The lastModified of the first version that served this path,
-         * carried forward by path: JSON-LD `datePublished`.
+         * The lastModified of the first production version that served
+         * this path: JSON-LD `datePublished`.
          */
         publishedAt: timestamp("published_at", { mode: "date" }).notNull(),
     },
