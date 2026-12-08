@@ -404,27 +404,6 @@ describe.skipIf(!hasDocsDb)("page dates across versions", () => {
         expect(row?.publishedAt.toISOString()).toBe(second.toISOString())
     }, 120_000)
 
-    it("keeps the publish date of a page restored after a release without it", async () => {
-        const home = {
-            path: "index.mdx",
-            kind: "text" as const,
-            content: "---\ntitle: Home\n---\n\nWelcome.\n",
-        }
-        const row = await serve([
-            { files: [home, page], at: first },
-            { files: [home], at: second },
-            {
-                files: [
-                    home,
-                    { ...page, content: `${page.content}\nEdited.\n` },
-                ],
-                at: new Date("2026-05-01T00:00:00.000Z"),
-            },
-        ])
-        expect(row?.lastModified.toISOString()).toBe("2026-05-01T00:00:00.000Z")
-        expect(row?.publishedAt.toISOString()).toBe(first.toISOString())
-    }, 120_000)
-
     // An empty `.agent.md` replaces the page's agent body with nothing, so
     // adding one is a change: no rendition (null) differs from an empty one.
     it("moves the date when an empty agent rendition is added", async () => {

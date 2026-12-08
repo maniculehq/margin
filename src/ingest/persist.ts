@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import { and, eq, inArray, isNotNull, lt, min, ne, sql } from "drizzle-orm"
+import { and, eq, isNotNull, lt, ne, sql } from "drizzle-orm"
 import { db, schema } from "../db"
 import type {
     Diagnostic,
@@ -304,46 +304,6 @@ export async function persistDocsVersion(
                   .where(eq(schema.docsPage.versionId, previousVersionId))
             : []
         const previousByPath = new Map(previousPages.map((p) => [p.path, p]))
-        // A path the served version lacks may be one an earlier production
-        // version served and this one restores: it keeps the date it was
-        // first published. Each of the site's versions is probed through
-        // its (version, path) index, and only for those paths.
-        const absentPaths = input.pages
-            .map((page) => page.path)
-            .filter((path) => !previousByPath.has(path))
-        const firstPublishedByPath = new Map(
-            absentPaths.length === 0
-                ? []
-                : (
-                      await tx
-                          .select({
-                              path: schema.docsPage.path,
-                              publishedAt: min(schema.docsPage.publishedAt),
-                          })
-                          .from(schema.docsPage)
-                          .innerJoin(
-                              schema.docsContentVersion,
-                              eq(
-                                  schema.docsContentVersion.id,
-                                  schema.docsPage.versionId,
-                              ),
-                          )
-                          .where(
-                              and(
-                                  eq(
-                                      schema.docsContentVersion.siteId,
-                                      input.siteId,
-                                  ),
-                                  eq(
-                                      schema.docsContentVersion.kind,
-                                      "production",
-                                  ),
-                                  inArray(schema.docsPage.path, absentPaths),
-                              ),
-                          )
-                          .groupBy(schema.docsPage.path)
-                  ).map((row) => [row.path, row.publishedAt]),
-        )
 
         // Replace versions atomically after carrying forward metadata. Deleting
         // the served row can null current_version_id, so always repoint it below;
@@ -463,9 +423,6 @@ export async function persistDocsVersion(
             await tx.insert(schema.docsPage).values(
                 slice.map((page) => {
                     const previous = previousByPath.get(page.path)
-                    const firstPublished =
-                        previous?.publishedAt ??
-                        firstPublishedByPath.get(page.path)
                     const lastModified =
                         input.pageDates?.get(page.path) ??
                         (previous &&
@@ -513,15 +470,20 @@ export async function persistDocsVersion(
                         toc: page.toc,
                         openapiProps: page.openapiProps,
                         lastModified,
-                        // A path no production version served is published
-                        // now, and never after it was last modified (a
-                        // rewritten history can date a page earlier).
+                        // A path the served version lacks is published now,
+                        // and never after it was last modified (a rewritten
+                        // history can date a page earlier).
                         // ponytail: a first ingest dates each page by its
                         // last commit, not its first; read
-                        // `git log --diff-filter=A` if that matters.
+                        // `git log --diff-filter=A` if that matters. A page
+                        // removed and restored dates from its return: stored
+                        // versions cannot say when it first went live (cleanup
+                        // deletes them, and unreleased builds hold pages that
+                        // never did), so keep a per-site path table written
+                        // when a version goes live if that matters.
                         publishedAt:
-                            firstPublished && firstPublished < lastModified
-                                ? firstPublished
+                            previous && previous.publishedAt < lastModified
+                                ? previous.publishedAt
                                 : lastModified,
                     }
                 }),
