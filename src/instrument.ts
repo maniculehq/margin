@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks"
 import { trace } from "@opentelemetry/api"
 import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http"
 import { resourceFromAttributes } from "@opentelemetry/resources"
@@ -35,9 +36,18 @@ const clientAbortSchema = object({
     message: literal("aborted"),
 })
 
-/** Errors already reported: the global middleware and the server entry can
- *  both see the same thrown value. */
-const reported = new WeakSet<object>()
+/** The errors the current request has reported: the error middleware and
+ *  the server entry can both see one thrown value. Per request, not per
+ *  process, because a lookup that memoizes its failure (the default
+ *  extension's site cache) throws the same object at every request for a
+ *  while, and each of those requests failed. */
+const requestReports = new AsyncLocalStorage<WeakSet<object>>()
+
+/** Run one request's handling, so captureException reports each thrown
+ *  value once for it (server.ts). */
+export function withRequestReports<T>(callback: () => T): T {
+    return requestReports.run(new WeakSet(), callback)
+}
 
 /**
  * Report an error to PostHog error tracking, with the request it broke when
@@ -69,7 +79,8 @@ export function captureException(
             isDatabaseLoginRejected(error))
     )
         return
-    if (typeof error === "object" && error !== null) {
+    const reported = requestReports.getStore()
+    if (reported && typeof error === "object" && error !== null) {
         if (reported.has(error)) return
         reported.add(error)
     }

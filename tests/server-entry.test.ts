@@ -91,6 +91,7 @@ vi.mock("../src/instrument", async () => {
     const dropped = new BasicTracerProvider({ sampler: new AlwaysOffSampler() })
     return {
         startTracing: () => {},
+        withRequestReports: <T>(callback: () => T): T => callback(),
         tracer: () => (calls.sampled ? kept : dropped).getTracer("test"),
         captureException: (error: unknown, context?: { request?: Request }) => {
             calls.events.push("capture")

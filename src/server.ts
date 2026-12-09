@@ -14,6 +14,7 @@ import {
     flushTelemetry,
     startTracing,
     tracer,
+    withRequestReports,
 } from "./instrument"
 
 // The tracer provider must be registered before the handler serves
@@ -55,41 +56,46 @@ async function serve(request: Request): Promise<Response> {
     const surface = /^\/_serverFn(?:\/|$)/.test(pathname)
         ? "server_fn"
         : surfaceOf(pathname)
-    return tracer().startActiveSpan(
-        `${served.method} ${surface}`,
-        {
-            kind: SpanKind.SERVER,
-            attributes: {
-                "http.request.method": served.method,
-                "url.path": pathname,
+    return withRequestReports(() =>
+        tracer().startActiveSpan(
+            `${served.method} ${surface}`,
+            {
+                kind: SpanKind.SERVER,
+                attributes: {
+                    "http.request.method": served.method,
+                    "url.path": pathname,
+                },
             },
-        },
-        async (span) => {
-            try {
-                const response = await handler(served)
-                span.setAttribute("http.response.status_code", response.status)
-                if (response.status >= 500)
-                    span.setStatus({ code: SpanStatusCode.ERROR })
-                return response
-            } catch (error) {
-                captureException(error, { request: served })
-                span.setStatus({ code: SpanStatusCode.ERROR })
-                throw error
-            } finally {
-                // A span the sampler left out (or with tracing off) has
-                // nothing to send, and keeps the function alive no longer.
-                const sampled = span.isRecording()
-                span.end()
-                // After the response head: the delay lets the spans that end
-                // with it join the batch.
-                if (sampled)
-                    waitUntil(
-                        new Promise((resolve) => setTimeout(resolve, 150)).then(
-                            flushTelemetry,
-                        ),
+            async (span) => {
+                try {
+                    const response = await handler(served)
+                    span.setAttribute(
+                        "http.response.status_code",
+                        response.status,
                     )
-            }
-        },
+                    if (response.status >= 500)
+                        span.setStatus({ code: SpanStatusCode.ERROR })
+                    return response
+                } catch (error) {
+                    captureException(error, { request: served })
+                    span.setStatus({ code: SpanStatusCode.ERROR })
+                    throw error
+                } finally {
+                    // A span the sampler left out (or with tracing off) has
+                    // nothing to send, and keeps the function alive no longer.
+                    const sampled = span.isRecording()
+                    span.end()
+                    // After the response head: the delay lets the spans that end
+                    // with it join the batch.
+                    if (sampled)
+                        waitUntil(
+                            new Promise((resolve) =>
+                                setTimeout(resolve, 150),
+                            ).then(flushTelemetry),
+                        )
+                }
+            },
+        ),
     )
 }
 

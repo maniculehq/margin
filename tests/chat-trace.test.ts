@@ -152,6 +152,12 @@ function exported() {
     )
 }
 
+// Outside the suite: the collector listens from load, whether or not the
+// suite runs.
+afterAll(async () => {
+    await new Promise<void>((done) => collector.server.close(() => done()))
+})
+
 describe.skipIf(!hasDocsDb)("a chat answer's trace", () => {
     let answerId = ""
 
@@ -208,7 +214,6 @@ describe.skipIf(!hasDocsDb)("a chat answer's trace", () => {
 
     afterAll(async () => {
         await globalThis.__frameworkTracerProvider?.shutdown()
-        await new Promise<void>((done) => collector.server.close(() => done()))
         const { db, schema } = await import("@/db")
         await db
             .delete(schema.publicRateLimit)

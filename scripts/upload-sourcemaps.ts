@@ -19,12 +19,17 @@ if (!process.env.HOG_PERSONAL_API_KEY || !process.env.HOG_PROJECT_ID) {
     process.exit(0)
 }
 
-// Nitro's output: the Vercel preset's functions, or the Node server's.
-const output = [".vercel/output/functions", ".output/server"]
-    .map((path) => resolve(root, path))
-    .find((path) => existsSync(path))
-if (!output) {
-    console.error("[sourcemaps] no server build output to upload from")
+// The output the build just wrote, by the preset it ran with (NITRO_PRESET,
+// default vercel; vite.config.ts): a checkout can hold both targets' output,
+// and the other one is stale.
+const output = resolve(
+    root,
+    (process.env.NITRO_PRESET || "vercel") === "vercel"
+        ? ".vercel/output/functions"
+        : ".output/server",
+)
+if (!existsSync(output)) {
+    console.error(`[sourcemaps] no server build output at ${output}`)
     process.exit(1)
 }
 

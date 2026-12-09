@@ -164,16 +164,24 @@ it("reports a production database login the role rejects", async () => {
     ])
 })
 
-it("reports one error seen twice once", async () => {
-    const { captureException } = await load("preview")
+it("reports an error once per request that throws it", async () => {
+    const { captureException, withRequestReports } = await load("preview")
+    // A memoized lookup failure: one object, thrown by every request while
+    // the failure is cached.
     const error = new Error("seen by the middleware and the server entry")
 
-    captureException(error)
-    captureException(error)
+    // One request: the error middleware and the server entry both see it.
+    withRequestReports(() => {
+        captureException(error)
+        captureException(error)
+    })
+    // The next request throws the same object and is reported again.
+    withRequestReports(() => captureException(error))
     await settle(captureException, "dedupe marker")
 
     expect(messages()).toEqual([
         "dedupe marker",
+        "seen by the middleware and the server entry",
         "seen by the middleware and the server entry",
     ])
 })
