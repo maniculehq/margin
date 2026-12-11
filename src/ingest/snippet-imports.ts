@@ -881,6 +881,8 @@ export async function compileJsSnippet(input: {
                 .join("; ")}`,
         }
     }
+    const jsxCallNames = new Set<string>()
+    let fragmentLocalName = "Fragment"
     code = code.replace(
         /^import\s*\{([^}]*)\}\s*from\s*"react\/jsx-runtime";?\s*$/m,
         (_line, names: string) => {
@@ -888,6 +890,10 @@ export async function compileJsSnippet(input: {
             for (const entry of names.split(",")) {
                 const [imported, local] = entry.trim().split(/\s+as\s+/)
                 if (!imported) continue
+                const localName = local ?? imported
+                if (imported === "jsx" || imported === "jsxs")
+                    jsxCallNames.add(localName)
+                else if (imported === "Fragment") fragmentLocalName = localName
                 bindings.push(local ? `${imported}: ${local}` : imported)
             }
             return `const { ${bindings.join(", ")} } = opts;`
@@ -928,15 +934,22 @@ export async function compileJsSnippet(input: {
             ),
         ].map((match) => match[1]),
     )
+    if (jsxCallNames.size === 0) {
+        jsxCallNames.add("jsx")
+        jsxCallNames.add("jsxs")
+    }
     const ambient = [
         ...new Set(
-            [...code.matchAll(/\bjsxs?\(\s*([A-Z][\w$]*)/g)].map(
-                (match) => match[1],
-            ),
+            [...code.matchAll(/\b([$\w]+)\(\s*([A-Z][\w$]*)/g)]
+                .filter((match) => jsxCallNames.has(match[1] ?? ""))
+                .map((match) => match[2]),
         ),
     ].filter(
         (name) =>
-            name !== undefined && name !== "Fragment" && !declared.has(name),
+            name !== undefined &&
+            name !== "Fragment" &&
+            name !== fragmentLocalName &&
+            !declared.has(name),
     )
     if (ambient.length > 0)
         code = `const { ${ambient.join(", ")} } = _c;\n${code}`

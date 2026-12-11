@@ -71,12 +71,12 @@ describe("remarkSnippetImports", () => {
 })
 
 describe("compileJsSnippet", () => {
-    it("rewrites aliased react/jsx-runtime imports into valid object destructuring", async () => {
+    it("rewrites aliased react/jsx-runtime imports and binds ambient components", async () => {
         const result = await compileJsSnippet({
             path: "/snippets/shadow.jsx",
             source: [
                 'const jsx = () => "shadowed"',
-                "export const Shadow = () => <div>{jsx()}</div>",
+                "export const Shadow = () => <Card>{jsx()}</Card>",
             ].join("\n"),
         })
 
@@ -85,17 +85,20 @@ describe("compileJsSnippet", () => {
 
         expect(result.body).not.toMatch(/\bconst\s*\{[^}]*\bas\b/)
         const factory = new Function("opts", "_c", result.body)
+        const cardStub = ({ children }: { children?: unknown }) => ({
+            card: children,
+        })
         const exports = factory(
             {
-                jsx: (type: string, props: { children?: unknown }) => ({
+                jsx: (type: unknown, props: { children?: unknown }) => ({
                     type,
                     props,
                 }),
             },
-            {},
+            { Card: cardStub },
         )
         expect(exports.Shadow()).toEqual({
-            type: "div",
+            type: cardStub,
             props: { children: "shadowed" },
         })
     })
