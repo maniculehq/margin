@@ -739,6 +739,7 @@ export function remarkSnippetImports(input: {
                     interpolateCode: true,
                 })
                 parent.children.splice(index, 1, ...transcluded.children)
+                return index + transcluded.children.length
             }
         })
     }
@@ -882,7 +883,15 @@ export async function compileJsSnippet(input: {
     }
     code = code.replace(
         /^import\s*\{([^}]*)\}\s*from\s*"react\/jsx-runtime";?\s*$/m,
-        (_line, names: string) => `const {${names}} = opts;`,
+        (_line, names: string) => {
+            const bindings: string[] = []
+            for (const entry of names.split(",")) {
+                const [imported, local] = entry.trim().split(/\s+as\s+/)
+                if (!imported) continue
+                bindings.push(local ? `${imported}: ${local}` : imported)
+            }
+            return `const { ${bindings.join(", ")} } = opts;`
+        },
     )
     const exportedNames: string[] = []
     code = code.replace(
