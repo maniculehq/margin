@@ -14,7 +14,7 @@ import { db, schema } from "@/db"
 import { htmlPageEtag } from "@/lib/agent-content"
 import { buildSitemapMarkdown, buildSitemapXml } from "@/lib/agent-surface"
 import { siteScope } from "@/lib/base-path"
-import { llmsIndexResponse } from "@/lib/llms-index"
+import { llmsFullResponse, llmsIndexResponse } from "@/lib/llms-index"
 import { buildMcpServer } from "@/lib/mcp-server"
 import { alternateTrees, resolveDocsContext, resolvePage } from "@/lib/source"
 import { getDocsMarkdown } from "../src/routes/{$}[.]md"
@@ -39,7 +39,12 @@ const pages = [
         title: "Zeta first",
         lastModified: new Date("2026-10-01T00:00:00.000Z"),
     },
-    { path: "alpha.mdx", servedUrl: "/alpha", title: "Alpha second" },
+    {
+        path: "alpha.mdx",
+        servedUrl: "/alpha",
+        title: "Alpha second",
+        markdown: "# Alpha second\n\nContinue to [the notes](/notes).\n",
+    },
     {
         path: "notes.mdx",
         servedUrl: "/notes",
@@ -275,7 +280,7 @@ describe.skipIf(!hasDocsDb)("agent indexes", () => {
                     title: page.title,
                     frontmatter: page.frontmatter ?? {},
                     source: `# ${page.title}\n`,
-                    processedMarkdown: `# ${page.title}\n`,
+                    processedMarkdown: page.markdown ?? `# ${page.title}\n`,
                     hast: { type: "root", children: [] },
                     structuredData: {
                         headings: [],
@@ -462,6 +467,38 @@ describe.skipIf(!hasDocsDb)("agent indexes", () => {
         expect((await closest(`/${"q".repeat(256)}/notes`))[0]).not.toBe(
             "/notes",
         )
+    })
+
+    test("the .md twin emits absolute markdown links", async () => {
+        const response = await getDocsMarkdown({
+            request: requestFor(hostname, "/alpha.md"),
+            params: { _splat: "alpha" },
+        })
+        const body = await response.text()
+        expect(body).toContain(`[the notes](http://${hostname}/notes)`)
+        expect(body).not.toContain("[the notes](/notes)")
+    })
+
+    test("llms-full.txt caches each public root separately", async () => {
+        const corpusAt = async (publicOrigin: string) =>
+            siteScope().run({ basePath: "", publicOrigin }, async () =>
+                (
+                    await llmsFullResponse(
+                        requestFor(hostname, "/llms-full.txt"),
+                        [],
+                    )
+                ).text(),
+            )
+        const firstRoot = "https://docs-one.example"
+        const secondRoot = "https://docs-two.example"
+        const first = await corpusAt(firstRoot)
+        const second = await corpusAt(secondRoot)
+        const repeated = await corpusAt(firstRoot)
+        expect(first).toContain(`[the notes](${firstRoot}/notes)`)
+        expect(first).not.toContain(`[the notes](${secondRoot}/notes)`)
+        expect(second).toContain(`[the notes](${secondRoot}/notes)`)
+        expect(second).not.toContain(`[the notes](${firstRoot}/notes)`)
+        expect(repeated).toBe(first)
     })
 
     test("MCP read_page follows a configured redirect", async () => {
