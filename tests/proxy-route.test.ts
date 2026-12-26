@@ -1,6 +1,5 @@
 import type { LookupAddress, LookupAllOptions } from "node:dns"
 import { createServer, type IncomingHttpHeaders } from "node:http"
-import * as Sentry from "@sentry/tanstackstart-react"
 import {
     afterAll,
     afterEach,
@@ -10,6 +9,7 @@ import {
     it,
     vi,
 } from "vitest"
+import { z } from "zod"
 
 /**
  * /api/proxy relays the API playground to the tenant's own servers, so the
@@ -17,12 +17,33 @@ import {
  * forwards. Name resolution is the external boundary: `api.acme.test`
  * resolves to loopback, where a real HTTP server stands in for the tenant's
  * API. The site and its spec are DB-backed and mocked, as in spec-route.
- * Sentry runs for real (its transport points at a closed port), because its
- * fetch instrumentation adds headers below the route's own.
+ * Tracing runs for real (its exporter points at a closed port), so a trace
+ * the request runs in could reach the outbound call's headers.
  */
 vi.hoisted(() => {
-    vi.stubEnv("SENTRY_DSN", "http://public@127.0.0.1:9/1")
+    vi.stubEnv("POSTHOG_KEY", "phc_proxy_route_test")
+    vi.stubEnv("POSTHOG_HOST", "http://127.0.0.1:9")
 })
+
+const seams = vi.hoisted((): { startConfig: unknown } => ({
+    startConfig: undefined,
+}))
+
+// Captures the real middleware chain out of src/start, as in
+// security-headers.test.ts, so the final response headers are what a
+// visitor's browser receives.
+vi.mock("@tanstack/react-start", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@tanstack/react-start")>()),
+    createStart: (factory: () => unknown) => {
+        const config = factory()
+        seams.startConfig = config
+        return config
+    },
+}))
+vi.mock("@tanstack/react-start/server", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@tanstack/react-start/server")>()),
+    getRequest: () => new Request("https://docs.test.invalid/"),
+}))
 
 vi.mock("node:dns", async (importOriginal) => {
     const actual = await importOriginal<typeof import("node:dns")>()
@@ -99,6 +120,17 @@ async function listen(): Promise<string> {
             res.end()
             return
         }
+        if (req.url === "/csp") {
+            // The tenant's own API answers with its own policy headers,
+            // none of which may govern the docs origin's response.
+            res.writeHead(200, {
+                "content-type": "application/json",
+                "content-security-policy": "frame-ancestors *",
+                "content-security-policy-report-only": "frame-ancestors *",
+            })
+            res.end('{"ok":true}')
+            return
+        }
         res.writeHead(200, { "content-type": "application/json" })
         res.end('{"ok":true}')
     })
@@ -163,14 +195,17 @@ afterEach(async () => {
     closers = []
 })
 afterAll(async () => {
-    await Sentry.close(0)
+    // The exporter's closed port refuses the final batch.
+    await globalThis.__frameworkTracerProvider
+        ?.shutdown()
+        .catch(() => undefined)
     vi.unstubAllEnvs()
 })
 
-// Sentry first, as the server entry does; then load the real route during
+// Tracing first, as the server entry does; then load the real route during
 // module setup, so a cold import cannot time out a request assertion.
-const { initSentry } = await import("@/instrument-sentry")
-initSentry()
+const { startTracing, tracer } = await import("@/instrument")
+startTracing()
 const { Route } = await import("@/routes/api/proxy")
 
 async function proxy(
@@ -211,26 +246,69 @@ async function proxy(
 const admitLoopback = () =>
     publicAddress.mockImplementation((address) => address === "127.0.0.1")
 
+const middlewareSchema = z.object({
+    options: z.object({
+        server: z.custom<
+            (args: {
+                next: () => Promise<unknown>
+                request: Request
+            }) => Promise<unknown>
+        >((value) => typeof value === "function"),
+    }),
+})
+
+async function securityHeadersMiddleware() {
+    await import("../src/start")
+    const config = z
+        .object({ requestMiddleware: z.array(z.unknown()).min(3) })
+        .parse(seams.startConfig)
+    return middlewareSchema.parse(config.requestMiddleware[2])
+}
+
+async function throughSecurityHeaders(request: Request, response: Response) {
+    const middleware = await securityHeadersMiddleware()
+    const result = z.object({ response: z.instanceof(Response) }).parse(
+        await middleware.options.server({
+            next: async () => ({ response }),
+            request,
+        }),
+    )
+    return result.response
+}
+
 describe("API playground proxy", () => {
     it("forwards only the headers the playground sends and the spec declares", async () => {
         admitLoopback()
-        expect(Sentry.getClient()).toBeDefined()
-        const response = await proxy(`${origin}/payments`, {
-            headers: {
-                authorization: "Bearer reader-token",
-                "x-api-key": "reader-key",
-                "x-request-id": "req-1",
-                "user-agent": "reader-browser",
-                "x-vercel-oidc-token": "deployment-oidc-token",
-                "cf-connecting-ip": "203.0.113.9",
-                "x-forwarded-for": "203.0.113.9",
-                "x-real-ip": "203.0.113.9",
-                cookie: "docs_session=visitor",
-                referer: "https://acme.docs.test/api-reference",
-                "x-undeclared": "nope",
+        // Inside a sampled request span, as server.ts runs the route.
+        const { recording, response } = await tracer().startActiveSpan(
+            "GET other",
+            async (span) => {
+                try {
+                    return {
+                        recording: span.isRecording(),
+                        response: await proxy(`${origin}/payments`, {
+                            headers: {
+                                authorization: "Bearer reader-token",
+                                "x-api-key": "reader-key",
+                                "x-request-id": "req-1",
+                                "user-agent": "reader-browser",
+                                "x-vercel-oidc-token": "deployment-oidc-token",
+                                "cf-connecting-ip": "203.0.113.9",
+                                "x-forwarded-for": "203.0.113.9",
+                                "x-real-ip": "203.0.113.9",
+                                cookie: "docs_session=visitor",
+                                referer: "https://acme.docs.test/api-reference",
+                                "x-undeclared": "nope",
+                            },
+                        }),
+                    }
+                } finally {
+                    span.end()
+                }
             },
-        })
+        )
 
+        expect(recording).toBe(true)
         expect(response.status).toBe(200)
         expect(await response.json()).toEqual({ ok: true })
         expect(received).toHaveLength(1)
@@ -249,7 +327,8 @@ describe("API playground proxy", () => {
             "x-real-ip",
             "referer",
             "x-undeclared",
-            "sentry-trace",
+            "traceparent",
+            "tracestate",
             "baggage",
         ])
             expect(headers).not.toHaveProperty(name)
@@ -343,8 +422,26 @@ describe("API playground proxy", () => {
             expect(landed).not.toHaveProperty(name)
     })
 
+    it("answers the baseline policy when the upstream sends its own", async () => {
+        admitLoopback()
+
+        const response = await proxy(`${origin}/csp`)
+
+        expect(response.status).toBe(200)
+        const final = await throughSecurityHeaders(
+            new Request("https://acme.docs.test/api/proxy"),
+            response,
+        )
+        expect(final.headers.get("Content-Security-Policy")).toBe(
+            "frame-ancestors 'none'",
+        )
+        expect(
+            final.headers.get("Content-Security-Policy-Report-Only"),
+        ).toBeNull()
+    })
+
     // Regression: an unencodable cookie threw out of the handler (a 500 and
-    // a Sentry event) instead of refusing the request.
+    // a reported error) instead of refusing the request.
     it("refuses a cookie parameter that is not a header value", async () => {
         const response = await proxy(`${origin}/payments`, {
             cookie: "a=1\r\nX: y",

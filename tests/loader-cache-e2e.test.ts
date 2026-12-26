@@ -263,8 +263,9 @@ describe.skipIf(!runnable)("docs page loader cache", () => {
         child = spawn("node", [SERVER_ENTRY], {
             env: {
                 ...process.env,
-                // A developer's DSN must not file local runs as production.
-                SENTRY_DSN: "",
+                // A developer's PostHog key must not file local runs' errors and
+                // traces as production.
+                POSTHOG_KEY: "",
                 PORT: String(port),
                 SITE_SLUG: SITE_SLUG,
                 // Only the external answer stream is replaced in the browser.
@@ -534,6 +535,9 @@ describe.skipIf(!runnable)("docs page loader cache", () => {
         expect(await page.locator("[data-api-playground]").count()).toBe(0)
 
         await tryIt.click()
+        await expect
+            .poll(() => tryIt.getAttribute("aria-expanded"))
+            .toBe("true")
         // Longer than the old 2 s DOM-polling budget gave the chunk.
         await page.waitForTimeout(2_500)
         release()

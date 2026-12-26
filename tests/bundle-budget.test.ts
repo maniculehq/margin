@@ -152,10 +152,25 @@ it.runIf(REQUIRE_BUILD)("finds the function output to budget", () => {
 })
 
 describe.skipIf(!existsSync(FUNCTION_DIR))("server function cold start", () => {
-    it("bundles Sentry instead of tracing hundreds of loose files", () => {
-        expect(existsSync(join(FUNCTION_DIR, "node_modules/@sentry"))).toBe(
-            false,
+    it("bundles the tracer instead of tracing loose OpenTelemetry files", () => {
+        // Positive control: the tracer's exporter (src/instrument.ts) is in
+        // the function's own chunks.
+        const chunks = readdirSync(FUNCTION_DIR, {
+            recursive: true,
+            encoding: "utf8",
+        }).filter(
+            (file) => file.endsWith(".mjs") && !file.includes("node_modules"),
         )
+        expect(
+            chunks.some((file) =>
+                readFileSync(join(FUNCTION_DIR, file), "utf8").includes(
+                    "/i/v1/traces",
+                ),
+            ),
+        ).toBe(true)
+        expect(
+            existsSync(join(FUNCTION_DIR, "node_modules/@opentelemetry")),
+        ).toBe(false)
     })
 
     it("keeps single-route libraries off the first request's import graph", () => {
@@ -283,8 +298,20 @@ describe.skipIf(!existsSync(NODE_SERVER_DIR))("node-server output", () => {
         )
     })
 
-    // Only a Linux install fetches sharp's musl builds; macOS and Windows
-    // installs carry none to keep.
+    it.skipIf(process.platform !== "linux" || !process.env.CI)(
+        "ships the native musl binding and libvips in the portable CI build",
+        () => {
+            expect(tracedImgPackages(NODE_SERVER_DIR)).toEqual(
+                expect.arrayContaining([
+                    `@img/sharp-linuxmusl-${process.arch}`,
+                    `@img/sharp-libvips-linuxmusl-${process.arch}`,
+                ]),
+            )
+        },
+    )
+
+    // A Linux install can fetch sharp's musl builds alongside glibc with
+    // `--libc='*'`, as CI does for the portable Node artifact.
     it.skipIf(process.platform !== "linux")(
         "ships every musl build of sharp the build installed",
         () => {
@@ -313,7 +340,6 @@ describe.skipIf(!existsSync(NODE_SERVER_DIR))("node-server output", () => {
                     return false
                 }
             })
-            expect(installed).toContain(`@img/sharp-linuxmusl-${process.arch}`)
             expect(
                 tracedImgPackages(NODE_SERVER_DIR).filter((name) =>
                     MUSL.test(name),

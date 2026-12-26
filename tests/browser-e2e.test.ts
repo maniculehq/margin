@@ -306,8 +306,9 @@ async function bootSiteServer(
     const child = spawn("node", [SERVER_ENTRY], {
         env: {
             ...process.env,
-            // A developer's DSN must not file local runs as production.
-            SENTRY_DSN: "",
+            // A developer's PostHog key must not file local runs' errors and
+            // traces as production.
+            POSTHOG_KEY: "",
             PORT: String(port),
             SITE_SLUG: slug,
             SITE_ORIGIN: `http://127.0.0.1:${port}`,
@@ -903,7 +904,7 @@ describe.skipIf(!runnable)("browser acceptance harness", () => {
 
             it("900px window runs the drawer sidebar, desktop the full one", async () => {
                 // fumadocs' drawer/full switch is patched from 768px to
-                // 1024px (patches/fumadocs-ui@16.17.7.patch): inside the
+                // 1024px (patches/fumadocs-ui@16.20.4.patch): inside the
                 // 768–1023 window the desktop aside must NOT render — the
                 // earlier 768px boundary left the header chrome half-hidden.
                 const tablet = await browser.newContext({ viewport: TABLET })

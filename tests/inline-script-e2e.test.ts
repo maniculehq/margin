@@ -44,7 +44,13 @@ const guideTitle = z
     )
 const jsonLdSchema = z.object({
     "@graph": z.array(
-        z.object({ "@type": z.unknown(), name: z.string().optional() }),
+        z.object({
+            "@type": z.unknown(),
+            "@id": z.string().optional(),
+            name: z.string().optional(),
+            datePublished: z.string().optional(),
+            author: z.unknown().optional(),
+        }),
     ),
 })
 
@@ -67,8 +73,9 @@ describe.skipIf(!runnable)("site-controlled text in inline scripts", () => {
         child = spawn("node", [SERVER_ENTRY], {
             env: {
                 ...process.env,
-                // A developer's DSN must not file local runs as production.
-                SENTRY_DSN: "",
+                // A developer's PostHog key must not file local runs' errors and
+                // traces as production.
+                POSTHOG_KEY: "",
                 PORT: String(address.port),
                 SITE_SLUG: "hostile-names",
                 SITE_ORIGIN: baseUrl,
@@ -113,6 +120,27 @@ describe.skipIf(!runnable)("site-controlled text in inline scripts", () => {
         expect(graph.find((node) => node["@type"] === "WebPage")?.name).toBe(
             guideTitle,
         )
+    })
+
+    it("dates the page and names the publisher as the article's author", async () => {
+        const tree = fromHtml(await (await fetch(`${baseUrl}/guide`)).text())
+        let block = ""
+        visit(tree, "element", (element) => {
+            if (element.properties.type !== "application/ld+json") return
+            block = element.children
+                .map((child) => (child.type === "text" ? child.value : ""))
+                .join("")
+        })
+        const graph = jsonLdSchema.parse(JSON.parse(block))["@graph"]
+        const page = graph.find((node) => node["@type"] === "WebPage")
+        const article = graph.find((node) =>
+            [node["@type"]].flat().includes("TechArticle"),
+        )
+        const publisherId = `${baseUrl}/#publisher`
+        expect(graph.map((node) => node["@id"])).toContain(publisherId)
+        expect(page?.datePublished).toMatch(/^\d{4}-\d{2}-\d{2}T/)
+        expect(article?.datePublished).toBe(page?.datePublished)
+        expect(article?.author).toEqual({ "@id": publisherId })
     })
 
     it("runs the analytics snippets with their keys and nothing else", async () => {

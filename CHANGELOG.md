@@ -7,6 +7,18 @@ Semantic Versioning once a stable public API is published.
 
 ### Added
 
+- `x-margin.agents.robots.disallow` names AI collection crawler tokens
+  (`GPTBot`, `OAI-SearchBot`, `ClaudeBot`, `PerplexityBot`,
+  `Google-Extended`, `Applebot-Extended`, or `CCBot`) whose `robots.txt`
+  group carries `Disallow` for the site's base path. It defaults to an
+  empty array; the wildcard and user-triggered fetcher groups keep `Allow`,
+  and every group keeps its `Content-Signal` line. See "Set content signals
+  and crawler policy" in the agent guides.
+
+- `SiteResolution.noindex` keeps a site out of search results while it
+  serves readers as usual: every response the site serves, from any route,
+  carries `X-Robots-Tag: noindex` and keeps its cache headers. It defaults
+  to `false`. See "Resolve a site" in the extensions guide.
 - A page's `<page>.agent.md` sibling is its agent rendition. The `.md` URL,
   `Accept: text/markdown`, `?format=markdown`, `llms-full.txt`, Copy page
   and the MCP server's `read_page` return it in place of the Markdown
@@ -35,6 +47,26 @@ Semantic Versioning once a stable public API is published.
 
 ### Changed
 
+- **Breaking:** server error tracking and traces move from Sentry to
+  PostHog, the project `POSTHOG_KEY` and `POSTHOG_HOST` already send
+  analytics to. Errors from middleware, loaders, routes, server functions,
+  server rendering, the assistant, the MCP endpoint, OG images and feedback
+  reach PostHog error tracking, redacted as before, with the request's URL
+  (no query string). Each request is a span named by its method and
+  surface, and Ask AI's model calls are spans inside the answer's
+  `ai.docsChat` span; production keeps 10% of requests, other deployments
+  every one. Local development reports neither. Console output is no longer
+  forwarded anywhere; use your platform's log drain. With
+  `HOG_PERSONAL_API_KEY` and `HOG_PROJECT_ID` set, `build` and
+  `vercel-build` upload the server's source maps to PostHog and delete them
+  (`scripts/upload-sourcemaps.ts`).
+- Ingest compares a page's source, compiled rendition and agent rendition
+  with the served version's by SHA-256 instead of MD5 when it decides
+  whether the page's last-modified date carries forward. An unchanged page
+  keeps its date across the switch. The database needs PostgreSQL 11 or
+  later for `sha256()`.
+- Ask AI runs on `openai/gpt-6.1-terra` by default instead of
+  `openai/gpt-5.6-terra`. `DOCS_CHAT_MODEL` still overrides it.
 - `<Prompt>` shows its prompt: the text sits in the reading column in
   monospace, selectable, with Copy joined to it and the other actions as an
   Open in row of links. A prompt longer than ten lines scrolls inside the
@@ -65,6 +97,15 @@ Semantic Versioning once a stable public API is published.
 - The header omits its tab row when navigation has a single content tab.
   A lone link-only or menu tab, such as a `navigation.global.tabs` link to
   support, keeps the row.
+
+### Removed
+
+- **Breaking:** `SENTRY_DSN`, `SENTRY_ORG`, `SENTRY_PROJECT`,
+  `SENTRY_AUTH_TOKEN`, `SENTRY_ENVIRONMENT` and `SENTRY_RELEASE` are no
+  longer read, and `@sentry/tanstackstart-react` is no longer a dependency.
+  A deployment that reported to Sentry reports nothing until `POSTHOG_KEY`
+  is set; remove the Sentry variables. There is no opt-in for reporting
+  from local development.
 
 ### Fixed
 

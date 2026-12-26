@@ -15,7 +15,7 @@ import { LRUCache } from "lru-cache"
 import { createElement, type ReactNode } from "react"
 import { z } from "zod"
 import { extensions } from "#docs-extensions"
-import { db, schema } from "@/db"
+import { db, readOnReplica, schema } from "@/db"
 import { env } from "@/env"
 import type { DocsSite, VersionSelector } from "@/extensions/types"
 import {
@@ -210,6 +210,7 @@ export interface DocsPageData {
     description?: string
     icon?: string
     lastModified: Date
+    publishedAt: Date
     sourcePath: string
     servedUrl: string
     hidden: boolean
@@ -245,18 +246,22 @@ export async function agentMarkdownForPages(
     paths: readonly string[],
 ): Promise<Map<string, string>> {
     if (paths.length === 0) return new Map()
-    const rows = await db
-        .select({
-            path: schema.docsPage.path,
-            body: agentBody,
-        })
-        .from(schema.docsPage)
-        .where(
-            and(
-                eq(schema.docsPage.versionId, versionId),
-                inArray(schema.docsPage.path, [...paths]),
-            ),
-        )
+    const rows = await readOnReplica(
+        (client) =>
+            client
+                .select({
+                    path: schema.docsPage.path,
+                    body: agentBody,
+                })
+                .from(schema.docsPage)
+                .where(
+                    and(
+                        eq(schema.docsPage.versionId, versionId),
+                        inArray(schema.docsPage.path, [...paths]),
+                    ),
+                ),
+        (found) => found.length === 0,
+    )
     return new Map(rows.map((r) => [r.path, r.body]))
 }
 
@@ -269,6 +274,7 @@ function buildPageData(
         description: string | null
         icon: string | null
         lastModified: Date
+        publishedAt: Date
         servedUrl: string
         hidden: boolean | null
         frontmatter: unknown
@@ -283,6 +289,7 @@ function buildPageData(
         description: row.description ?? undefined,
         icon: row.icon ?? undefined,
         lastModified: row.lastModified,
+        publishedAt: row.publishedAt,
         sourcePath: row.path,
         servedUrl: row.servedUrl,
         hidden: row.hidden === true,
@@ -482,6 +489,7 @@ interface VersionPageRow {
     description: string | null
     icon: string | null
     lastModified: Date
+    publishedAt: Date
 }
 /**
  * Every light page row + meta row of one version (all locales and version
@@ -514,36 +522,47 @@ const versionContent = new LRUCache<
     max: 64,
     ignoreFetchAbort: true,
     fetchMethod: async (_key, _stale, { context: { siteId, versionId } }) => {
-        const [pages, metas] = await Promise.all([
-            db
-                .select({
-                    path: schema.docsPage.path,
-                    kind: schema.docsPage.kind,
-                    versionLabel: schema.docsPage.versionLabel,
-                    localeLabel: schema.docsPage.localeLabel,
-                    servedUrl: schema.docsPage.servedUrl,
-                    hidden: schema.docsPage.hidden,
-                    frontmatter: schema.docsPage.frontmatter,
-                    title: schema.docsPage.title,
-                    description: schema.docsPage.description,
-                    icon: schema.docsPage.icon,
-                    lastModified: schema.docsPage.lastModified,
-                })
-                .from(schema.docsPage)
-                .where(
-                    and(
-                        eq(schema.docsPage.versionId, versionId),
-                        eq(schema.docsPage.siteId, siteId),
-                    ),
-                ),
-            db
-                .select({
-                    path: schema.docsMeta.path,
-                    data: schema.docsMeta.data,
-                })
-                .from(schema.docsMeta)
-                .where(eq(schema.docsMeta.versionId, versionId)),
-        ])
+        // A version's pages and meta commit together, but the two reads take
+        // separate snapshots: while a replica replays the publish, one may
+        // see it and the other not. A result missing either is read again on
+        // the primary (a version with no meta rows builds from the primary,
+        // once per instance, and is memoized like any other).
+        const [pages, metas] = await readOnReplica(
+            (client) =>
+                Promise.all([
+                    client
+                        .select({
+                            path: schema.docsPage.path,
+                            kind: schema.docsPage.kind,
+                            versionLabel: schema.docsPage.versionLabel,
+                            localeLabel: schema.docsPage.localeLabel,
+                            servedUrl: schema.docsPage.servedUrl,
+                            hidden: schema.docsPage.hidden,
+                            frontmatter: schema.docsPage.frontmatter,
+                            title: schema.docsPage.title,
+                            description: schema.docsPage.description,
+                            icon: schema.docsPage.icon,
+                            lastModified: schema.docsPage.lastModified,
+                            publishedAt: schema.docsPage.publishedAt,
+                        })
+                        .from(schema.docsPage)
+                        .where(
+                            and(
+                                eq(schema.docsPage.versionId, versionId),
+                                eq(schema.docsPage.siteId, siteId),
+                            ),
+                        ),
+                    client
+                        .select({
+                            path: schema.docsMeta.path,
+                            data: schema.docsMeta.data,
+                        })
+                        .from(schema.docsMeta)
+                        .where(eq(schema.docsMeta.versionId, versionId)),
+                ]),
+            ([pageRows, metaRows]) =>
+                pageRows.length === 0 || metaRows.length === 0,
+        )
         // First row wins, like the `limit 1` lookups these replace.
         const byServedUrl = new Map<string, VersionPageRow>()
         const byLowerServedUrl = new Map<string, string>()
@@ -1571,13 +1590,13 @@ async function buildSiteHead(request: Request): Promise<DocsHead> {
     const hit = versionId ? versionArtifacts.get(versionId) : undefined
     let parsed = hit ?? emptyArtifacts
     if (selected && !hit && versionId) {
-        // On a miss, re-apply the live gate with the artifact read in one
-        // statement. The current pointer is re-resolved outright (a rebuild
-        // may delete the pointed-at row between two reads, and the swap must
-        // stay atomic to readers); a pinned version is re-read by id, so a
-        // row deleted or superseded between the reads serves nothing.
-        const [row] = await db
-            .select(versionSelection)
+        // On a miss, re-apply the live gate before the artifact read. The
+        // current pointer is re-resolved outright (a rebuild may delete the
+        // pointed-at row between two reads, and the swap must stay atomic to
+        // readers); a pinned version is re-read by id, so a row deleted or
+        // superseded between the reads serves nothing.
+        const [gated] = await db
+            .select({ id: schema.docsContentVersion.id })
             .from(schema.docsContentVersion)
             .innerJoin(schema.docsSite, selected.join)
             .where(
@@ -1589,6 +1608,39 @@ async function buildSiteHead(request: Request): Promise<DocsHead> {
                       ),
             )
             .limit(1)
+        // The gate names one version, whose artifact columns never change
+        // once written: they come from the replica, or from the primary
+        // for a version the replica has not replayed yet.
+        const byId = gated
+            ? await readOnReplica(
+                  (client) =>
+                      client
+                          .select(versionSelection)
+                          .from(schema.docsContentVersion)
+                          .where(eq(schema.docsContentVersion.id, gated.id))
+                          .limit(1),
+                  (found) => found.length === 0,
+              )
+            : []
+        // A rebuild that replaced the gated version since the gate leaves no
+        // row by id: re-resolve the selection and its artifacts together, in
+        // one statement on the primary, so the replacement serves.
+        const [row] =
+            byId.length > 0
+                ? byId
+                : await db
+                      .select(versionSelection)
+                      .from(schema.docsContentVersion)
+                      .innerJoin(schema.docsSite, selected.join)
+                      .where(
+                          versionSelector === "current"
+                              ? selected.where
+                              : and(
+                                    selected.where,
+                                    eq(schema.docsContentVersion.id, versionId),
+                                ),
+                      )
+                      .limit(1)
         versionId = row?.id ?? null
         if (row) {
             parsed = parseVersionArtifacts(row)
@@ -1691,6 +1743,7 @@ export async function resolvePage(
                       description: schema.docsPage.description,
                       icon: schema.docsPage.icon,
                       lastModified: schema.docsPage.lastModified,
+                      publishedAt: schema.docsPage.publishedAt,
                   })
                   .from(schema.docsPage)
                   .where(
@@ -2010,25 +2063,32 @@ export async function pageBodyFor(
     ctx: DocsContext,
     path: string,
 ): Promise<DocsPageArtifacts | null> {
-    if (!ctx.versionId) return null
-    const rows = await db
-        .select({
-            compiledJs: schema.docsPage.compiledJs,
-            hastJson: sql<string | null>`${schema.docsPage.hast}::text`,
-            railHastJson: sql<string | null>`${schema.docsPage.railHast}::text`,
-            openapiProps: schema.docsPage.openapiProps,
-            toc: schema.docsPage.toc,
-            updates: schema.docsPage.updates,
-        })
-        .from(schema.docsPage)
-        .where(
-            and(
-                eq(schema.docsPage.versionId, ctx.versionId),
-                eq(schema.docsPage.siteId, ctx.site.id),
-                eq(schema.docsPage.path, path),
-            ),
-        )
-        .limit(1)
+    const { versionId } = ctx
+    if (!versionId) return null
+    const rows = await readOnReplica(
+        (client) =>
+            client
+                .select({
+                    compiledJs: schema.docsPage.compiledJs,
+                    hastJson: sql<string | null>`${schema.docsPage.hast}::text`,
+                    railHastJson: sql<
+                        string | null
+                    >`${schema.docsPage.railHast}::text`,
+                    openapiProps: schema.docsPage.openapiProps,
+                    toc: schema.docsPage.toc,
+                    updates: schema.docsPage.updates,
+                })
+                .from(schema.docsPage)
+                .where(
+                    and(
+                        eq(schema.docsPage.versionId, versionId),
+                        eq(schema.docsPage.siteId, ctx.site.id),
+                        eq(schema.docsPage.path, path),
+                    ),
+                )
+                .limit(1),
+        (found) => found.length === 0,
+    )
     const row = rows[0]
     if (!row) return null
     const toc = tocSchema.parse(row.toc)
@@ -2101,19 +2161,37 @@ export function structuredDataFor(
     const inFlight = structuredDataInFlight.get(versionId)
     if (inFlight) return inFlight
     const loading = (async () => {
-        const rows = await db
-            .select({
-                searchCorpus: schema.docsContentVersion.searchCorpus,
-                searchCorpusUrl: schema.docsContentVersion.searchCorpusUrl,
-            })
-            .from(schema.docsContentVersion)
-            .where(eq(schema.docsContentVersion.id, versionId))
-            .limit(1)
+        const rows = await readOnReplica(
+            (client) =>
+                client
+                    .select({
+                        siteId: schema.docsContentVersion.siteId,
+                        searchCorpus: schema.docsContentVersion.searchCorpus,
+                        searchCorpusUrl:
+                            schema.docsContentVersion.searchCorpusUrl,
+                    })
+                    .from(schema.docsContentVersion)
+                    .where(eq(schema.docsContentVersion.id, versionId))
+                    .limit(1),
+            (found) => found.length === 0,
+        )
         const inline = rows[0]?.searchCorpus
         const url = rows[0]?.searchCorpusUrl
         let gzipped: Buffer
+        const stored =
+            !inline && url && rows[0]
+                ? await extensions.readBlob?.({
+                      siteId: rows[0].siteId,
+                      versionId,
+                      url,
+                  })
+                : null
         if (inline) gzipped = Buffer.from(inline)
-        else if (url) {
+        else if (stored) gzipped = Buffer.from(stored)
+        else if (
+            url &&
+            /^(?:https?:\/\/|data:application\/gzip;base64,)/i.test(url)
+        ) {
             const response = await fetch(url, {
                 signal: AbortSignal.timeout(10_000),
             })
@@ -2128,8 +2206,11 @@ export function structuredDataFor(
         // are collectable the moment the Map exists.
         const json = (
             await new Promise<Buffer>((resolve, reject) => {
-                gunzip(gzipped, (error, result) =>
-                    error ? reject(error) : resolve(result),
+                gunzip(
+                    gzipped,
+                    stored ? { maxOutputLength: 64 * 1024 * 1024 } : {},
+                    (error, result) =>
+                        error ? reject(error) : resolve(result),
                 )
             })
         ).toString("utf8")
@@ -2140,6 +2221,43 @@ export function structuredDataFor(
     })().finally(() => structuredDataInFlight.delete(versionId))
     structuredDataInFlight.set(versionId, loading)
     return loading
+}
+
+/** Return inline or verified hosted bytes. The caller keeps its original
+ * URL handling only when the extension declines this object. */
+export async function storedAssetBytes(
+    siteId: string,
+    versionId: string,
+    row: Pick<
+        typeof schema.docsAsset.$inferSelect,
+        "id" | "contentHash" | "byteSize" | "bytes" | "blobUrl"
+    >,
+    range?: { start: number; end: number },
+) {
+    if (row.bytes)
+        return range
+            ? row.bytes.subarray(range.start, range.end + 1)
+            : row.bytes
+    if (!row.blobUrl) return null
+    const bytes = await extensions.readBlob?.({
+        range,
+        siteId,
+        versionId,
+        url: row.blobUrl,
+        asset: {
+            id: row.id,
+            byteSize: row.byteSize,
+            contentHash: row.contentHash,
+        },
+    })
+    if (
+        !bytes &&
+        !/^(?:https?:\/\/|data:image\/[\w+.-]+;base64,)/i.test(row.blobUrl)
+    )
+        throw new Error("Asset needs a storage reader")
+    if (bytes && range && bytes.length !== range.end - range.start + 1)
+        throw new Error("Invalid asset range length")
+    return bytes
 }
 
 /**
@@ -2205,20 +2323,24 @@ const openapiIndexCache = new LRUCache<
     max: 64,
     ignoreFetchAbort: true,
     fetchMethod: async (_key, _stale, { context: { siteId, versionId } }) => {
-        const rows = await db
-            .select({
-                docId: schema.docsOpenapiDocument.docId,
-                sourcePath: schema.docsOpenapiDocument.sourcePath,
-                servers: schema.docsOpenapiDocument.servers,
-            })
-            .from(schema.docsOpenapiDocument)
-            .where(
-                and(
-                    eq(schema.docsOpenapiDocument.versionId, versionId),
-                    eq(schema.docsOpenapiDocument.siteId, siteId),
-                ),
-            )
-            .orderBy(schema.docsOpenapiDocument.docId)
+        const rows = await readOnReplica(
+            (client) =>
+                client
+                    .select({
+                        docId: schema.docsOpenapiDocument.docId,
+                        sourcePath: schema.docsOpenapiDocument.sourcePath,
+                        servers: schema.docsOpenapiDocument.servers,
+                    })
+                    .from(schema.docsOpenapiDocument)
+                    .where(
+                        and(
+                            eq(schema.docsOpenapiDocument.versionId, versionId),
+                            eq(schema.docsOpenapiDocument.siteId, siteId),
+                        ),
+                    )
+                    .orderBy(schema.docsOpenapiDocument.docId),
+            (found) => found.length === 0,
+        )
         return rows.map((row) => ({
             docId: row.docId,
             sourcePath: row.sourcePath,
@@ -2288,17 +2410,21 @@ const openapiDocCache = new LRUCache<
         _stale,
         { context: { siteId, versionId, docId } },
     ) => {
-        const [row] = await db
-            .select({ document: schema.docsOpenapiDocument.document })
-            .from(schema.docsOpenapiDocument)
-            .where(
-                and(
-                    eq(schema.docsOpenapiDocument.versionId, versionId),
-                    eq(schema.docsOpenapiDocument.siteId, siteId),
-                    eq(schema.docsOpenapiDocument.docId, docId),
-                ),
-            )
-            .limit(1)
+        const [row] = await readOnReplica(
+            (client) =>
+                client
+                    .select({ document: schema.docsOpenapiDocument.document })
+                    .from(schema.docsOpenapiDocument)
+                    .where(
+                        and(
+                            eq(schema.docsOpenapiDocument.versionId, versionId),
+                            eq(schema.docsOpenapiDocument.siteId, siteId),
+                            eq(schema.docsOpenapiDocument.docId, docId),
+                        ),
+                    )
+                    .limit(1),
+            (found) => found.length === 0,
+        )
         // undefined is a miss LRUCache never stores.
         return row
             ? openapiBundledDocumentSchema.parse(row.document)

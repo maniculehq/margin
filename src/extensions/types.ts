@@ -25,6 +25,10 @@ export interface SiteResolution {
     versionSelector: VersionSelector
     /** Every response no-store + noindex (previewMiddleware). */
     preview: boolean
+    /** Every response `X-Robots-Tag: noindex`, still cached like any other:
+     * a site that serves its readers but stays out of search results
+     * (unlike `preview`, which also skips the CDN). Default false. */
+    noindex?: boolean
     /** Production hosts only: 308 to this host when it differs from the request host. null = never redirect. */
     canonicalHost: string | null
     /** "" or "/docs" (no trailing slash): every URL this site serves sits
@@ -78,6 +82,16 @@ export interface TelemetryHooks {
 }
 
 export interface DocsExtensions {
+    /** Resolve a stored object for the selected site and version. Null keeps
+     * the original URL. A rejected read must never fall back to that URL. */
+    readBlob?(input: {
+        siteId: string
+        versionId: string
+        url: string
+        asset?: { id: string; contentHash: string; byteSize: number }
+        /** Inclusive byte offsets on an immutable asset. Return exactly this slice. */
+        range?: { start: number; end: number }
+    }): Promise<Uint8Array | null>
     resolveSite(request: Request): Promise<SiteResolution>
     requestPolicy(request: Request): RequestPolicy
     telemetry: TelemetryHooks

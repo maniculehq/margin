@@ -37,6 +37,8 @@ export type PersistSearchCorpus =
 export type PersistDocsInput = PersistSearchCorpus & PersistDocsContent
 
 export interface PersistDocsContent {
+    /** Validate external references in the same transaction before publication. */
+    verifyUploads?: (tx: Pick<typeof db, "execute">) => Promise<void>
     siteId: string
     commitSha: string
     kind: DocsContentVersionKind
@@ -288,16 +290,17 @@ export async function persistDocsVersion(
             ? await tx
                   .select({
                       path: schema.docsPage.path,
-                      sourceMd5: sql<string>`md5(${schema.docsPage.source})`,
+                      sourceSha256: sql<string>`encode(sha256(convert_to(${schema.docsPage.source}, 'UTF8')), 'hex')`,
                       // The compiled rendition changes when an imported
                       // snippet does even though the page source does not.
-                      renditionMd5: sql<string>`md5(${schema.docsPage.processedMarkdown})`,
+                      renditionSha256: sql<string>`encode(sha256(convert_to(${schema.docsPage.processedMarkdown}, 'UTF8')), 'hex')`,
                       // So does the agent rendition, edited on its own. null
                       // (no rendition) stays apart from an empty one.
-                      agentMd5: sql<
+                      agentSha256: sql<
                           string | null
-                      >`md5(${schema.docsPage.agentMarkdown})`,
+                      >`encode(sha256(convert_to(${schema.docsPage.agentMarkdown}, 'UTF8')), 'hex')`,
                       lastModified: schema.docsPage.lastModified,
+                      publishedAt: schema.docsPage.publishedAt,
                   })
                   .from(schema.docsPage)
                   .where(eq(schema.docsPage.versionId, previousVersionId))
@@ -395,6 +398,8 @@ export async function persistDocsVersion(
             )
         }
 
+        await input.verifyUploads?.(tx)
+
         // hast JSON length is measured directly (it dwarfs the heuristic
         // terms for SSR pages); computed once per page, ingest-time only.
         const hastWeights = new Map(
@@ -422,6 +427,25 @@ export async function persistDocsVersion(
             await tx.insert(schema.docsPage).values(
                 slice.map((page) => {
                     const previous = previousByPath.get(page.path)
+                    const lastModified =
+                        input.pageDates?.get(page.path) ??
+                        (previous &&
+                        previous.sourceSha256 ===
+                            createHash("sha256")
+                                .update(page.source, "utf8")
+                                .digest("hex") &&
+                        previous.renditionSha256 ===
+                            createHash("sha256")
+                                .update(page.processedMarkdown, "utf8")
+                                .digest("hex") &&
+                        previous.agentSha256 ===
+                            (page.agentMarkdown === null
+                                ? null
+                                : createHash("sha256")
+                                      .update(page.agentMarkdown, "utf8")
+                                      .digest("hex"))
+                            ? previous.lastModified
+                            : stampedAt)
                     return {
                         id: randomUUID(),
                         versionId,
@@ -449,25 +473,22 @@ export async function persistDocsVersion(
                         structuredData: page.structuredData,
                         toc: page.toc,
                         openapiProps: page.openapiProps,
-                        lastModified:
-                            input.pageDates?.get(page.path) ??
-                            (previous &&
-                            previous.sourceMd5 ===
-                                createHash("md5")
-                                    .update(page.source, "utf8")
-                                    .digest("hex") &&
-                            previous.renditionMd5 ===
-                                createHash("md5")
-                                    .update(page.processedMarkdown, "utf8")
-                                    .digest("hex") &&
-                            previous.agentMd5 ===
-                                (page.agentMarkdown === null
-                                    ? null
-                                    : createHash("md5")
-                                          .update(page.agentMarkdown, "utf8")
-                                          .digest("hex"))
-                                ? previous.lastModified
-                                : stampedAt),
+                        lastModified,
+                        // A path the served version lacks is published now,
+                        // and never after it was last modified (a rewritten
+                        // history can date a page earlier).
+                        // ponytail: a first ingest dates each page by its
+                        // last commit, not its first; read
+                        // `git log --diff-filter=A` if that matters. A page
+                        // removed and restored dates from its return: stored
+                        // versions cannot say when it first went live (cleanup
+                        // deletes them, and unreleased builds hold pages that
+                        // never did), so keep a per-site path table written
+                        // when a version goes live if that matters.
+                        publishedAt:
+                            previous && previous.publishedAt < lastModified
+                                ? previous.publishedAt
+                                : lastModified,
                     }
                 }),
             )

@@ -117,9 +117,9 @@ const REVIEWED: Array<{ names: string[]; license: string; reason: string }> = [
         reason: "mermaid's layout engine; weak file-level copyleft, shipped unmodified",
     },
     {
-        names: ["sentry"],
-        license: "FSL-1.1-Apache-2.0",
-        reason: "Sentry CLI under @sentry/bundler-plugins (declared ID is not SPDX; SPDX spells it FSL-1.1-ALv2): build-time source-map upload only, never shipped",
+        names: ["elkjs"],
+        license: "EPL-2.0 OR GPL-3.0-or-later",
+        reason: "elkjs offers EPL-2.0 as an option and ships its text in LICENSE.md",
     },
 ]
 
