@@ -29,6 +29,7 @@
  * isolation) costs far more than the render itself.
  */
 
+import { createHash } from "node:crypto"
 import bundle from "virtual:sandbox-render-bundle"
 import type { RootContent } from "hast"
 import { fromHtml } from "hast-util-from-html"
@@ -65,6 +66,9 @@ export type SandboxRenderResult =
       }
 
 export const SANDBOX_RENDER_TIMEOUT_MS = 250
+/** Wall-clock limit for evaluation plus the copy back to the host. The grace
+ * leaves the isolate's own timeout as the normal execution-failure path. */
+export const SANDBOX_RENDER_HOST_DEADLINE_MS = SANDBOX_RENDER_TIMEOUT_MS + 250
 export const SANDBOX_MEMORY_LIMIT_MB = 128
 /** Longest HTML string (UTF-16 code units, ~bytes for markup) that may be
  * copied out of the isolate; longer output fails as `oversized` inside it. */
@@ -134,6 +138,7 @@ const FAILURE_ENTRY_BYTES = 64
 const sandboxOutputSchema = z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("html"), html: z.string() }),
     z.object({ kind: z.literal("oversized"), length: z.number() }),
+    z.object({ kind: z.literal("error") }),
 ])
 
 let evaluations = 0
@@ -148,9 +153,9 @@ interface SandboxRenderInput {
     /** The site's base path: links and asset URLs in the snapshot carry
      * it, as they do after hydration. Omitted: the domain root. */
     basePath?: string
-    /** `${versionId}:${pageId}:${basePath}` — versions are immutable, so
-     * everything else that shapes the output (compiled body, docs.json
-     * variations) is fixed by the version half of the key. */
+    /** Caller partition key (`${siteId}:${versionId}:${pageId}:${basePath}`);
+     * renderMdxInSandbox binds the remaining output-shaping inputs before
+     * memoizing. */
     cacheKey: string
     /** docs.json `variations.options` (per-version config, covered by
      * cacheKey): the isolate wraps the article in the same VariationsProvider
@@ -184,6 +189,7 @@ const memo = new LRUCache<string, SandboxRenderResult, SandboxRenderInput>({
         // Serialize through the shared isolate (see the module comment): the
         // turn settles either way, so a failed render never blocks the queue.
         let siteStage = false
+        let renderTimedOut = false
         const turn = queue.then(async (): Promise<SandboxRenderResult> => {
             // Lazy: the native addon loads on first use, so a host without the
             // prebuilt binary degrades to the client-only path rather than
@@ -220,31 +226,78 @@ const memo = new LRUCache<string, SandboxRenderResult, SandboxRenderInput>({
                 // is the site's — classified by this stage marker, never by
                 // attacker-controlled message text.
                 siteStage = true
+                // The host deadline covers evaluation and the copy back. Once
+                // it expires the old isolate is discarded and its late
+                // settlement is ignored.
                 const output = sandboxOutputSchema.parse(
-                    await context.evalClosure(
-                        "return __renderMdx($0, $1, $2, $3, $4, $5)",
-                        [
-                            input.compiledJs,
-                            input.pageUrl,
-                            SANDBOX_MAX_HTML_BYTES,
-                            input.variations,
-                            input.locale ?? null,
-                            input.basePath ?? "",
-                        ],
-                        {
-                            timeout: SANDBOX_RENDER_TIMEOUT_MS,
-                            arguments: { copy: true },
-                            result: { copy: true },
-                        },
-                    ),
+                    await new Promise((resolve, reject) => {
+                        let settled = false
+                        const deadline = setTimeout(() => {
+                            if (settled) return
+                            settled = true
+                            renderTimedOut = true
+                            try {
+                                if (!isolate.isDisposed) isolate.dispose()
+                            } catch {}
+                            reject(new Error("Script execution timed out."))
+                        }, SANDBOX_RENDER_HOST_DEADLINE_MS)
+                        const settle = (complete: () => void): void => {
+                            if (settled) return
+                            settled = true
+                            clearTimeout(deadline)
+                            complete()
+                        }
+                        try {
+                            context
+                                .evalClosure(
+                                    "return __renderMdx($0, $1, $2, $3, $4, $5)",
+                                    [
+                                        input.compiledJs,
+                                        input.pageUrl,
+                                        SANDBOX_MAX_HTML_BYTES,
+                                        input.variations,
+                                        input.locale ?? null,
+                                        input.basePath ?? "",
+                                    ],
+                                    {
+                                        timeout: SANDBOX_RENDER_TIMEOUT_MS,
+                                        arguments: { copy: true },
+                                        result: { copy: true },
+                                    },
+                                )
+                                .then(
+                                    (value) => settle(() => resolve(value)),
+                                    (error) => settle(() => reject(error)),
+                                )
+                        } catch (error) {
+                            settle(() => reject(error))
+                        }
+                    }),
                 )
-                return output.kind === "html"
-                    ? { ok: true, html: output.html }
-                    : {
-                          ok: false,
-                          reason: "oversized",
-                          message: `rendered ${output.length} chars; limit ${SANDBOX_MAX_HTML_BYTES}`,
-                      }
+                if (output.kind === "html")
+                    return { ok: true, html: output.html }
+                if (output.kind === "oversized")
+                    return {
+                        ok: false,
+                        reason: "oversized",
+                        message: `rendered ${output.length} chars; limit ${SANDBOX_MAX_HTML_BYTES}`,
+                    }
+                return {
+                    ok: false,
+                    reason: "throw",
+                    message: "page render threw",
+                }
+            } catch (error) {
+                const message =
+                    error instanceof Error ? error.message : String(error)
+                if (
+                    siteStage &&
+                    /^Script execution timed out\.?$/i.test(message)
+                ) {
+                    renderTimedOut = true
+                    if (!isolate.isDisposed) isolate.dispose()
+                }
+                throw error
             } finally {
                 context.release()
             }
@@ -268,10 +321,10 @@ const memo = new LRUCache<string, SandboxRenderResult, SandboxRenderInput>({
                 ok: false,
                 reason: !siteStage
                     ? "unavailable"
-                    : disposed
-                      ? "memory"
-                      : /^Script execution timed out\.?$/i.test(message)
-                        ? "timeout"
+                    : renderTimedOut
+                      ? "timeout"
+                      : disposed
+                        ? "memory"
                         : "throw",
                 message: message.slice(0, 500),
             }
@@ -549,7 +602,10 @@ const memo = new LRUCache<string, SandboxRenderResult, SandboxRenderInput>({
                     fragment: true,
                     verbose: true,
                 })
-                const clean = <T extends RootContent>(nodes: T[]): T[] =>
+                const clean = <T extends RootContent>(
+                    nodes: T[],
+                    sourceHtml: string,
+                ): T[] =>
                     nodes.filter((node) => {
                         if (node.type !== "element") return true
                         const tag = node.tagName.toLowerCase()
@@ -615,7 +671,7 @@ const memo = new LRUCache<string, SandboxRenderResult, SandboxRenderInput>({
                             const source =
                                 span?.start.offset !== undefined &&
                                 span.end.offset !== undefined
-                                    ? html.slice(
+                                    ? sourceHtml.slice(
                                           span.start.offset,
                                           span.end.offset,
                                       )
@@ -654,13 +710,22 @@ const memo = new LRUCache<string, SandboxRenderResult, SandboxRenderInput>({
                                 delete node.properties[key]
                             else node.properties[key] = list
                         }
-                        node.children = clean(node.children)
+                        node.children = clean(node.children, sourceHtml)
                         if (node.content)
-                            node.content.children = clean(node.content.children)
+                            node.content.children = clean(
+                                node.content.children,
+                                sourceHtml,
+                            )
                         return true
                     })
-                tree.children = clean(tree.children)
-                result = { ok: true, html: toHtml(tree) }
+                tree.children = clean(tree.children, html)
+                const serialized = toHtml(tree)
+                const reparsed = fromHtml(serialized, {
+                    fragment: true,
+                    verbose: true,
+                })
+                reparsed.children = clean(reparsed.children, serialized)
+                result = { ok: true, html: toHtml(reparsed) }
             } catch (error) {
                 result = {
                     ok: false,
@@ -702,15 +767,27 @@ export function sandboxRenderStats(): {
 export async function renderMdxInSandbox(
     input: SandboxRenderInput,
 ): Promise<SandboxRenderResult> {
-    const result = await memo.forceFetch(input.cacheKey, { context: input })
+    const boundKey = createHash("sha256")
+        .update(
+            JSON.stringify([
+                input.cacheKey,
+                input.compiledJs,
+                input.pageUrl,
+                input.basePath ?? "",
+                input.variations ?? null,
+                input.locale ?? "en",
+            ]),
+        )
+        .digest("hex")
+    const result = await memo.forceFetch(boundKey, { context: input })
     // The transient failure (native addon unavailable) is never memoized:
     // the next request retries.
     if (
         !result.ok &&
         result.reason === "unavailable" &&
-        memo.peek(input.cacheKey) === result
+        memo.peek(boundKey) === result
     )
-        memo.delete(input.cacheKey)
+        memo.delete(boundKey)
     return result
 }
 
