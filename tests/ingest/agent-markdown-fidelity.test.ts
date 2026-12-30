@@ -272,6 +272,73 @@ describe("generated OpenAPI agent markdown", () => {
         })
     })
 
+    it.each([
+        {
+            version: "3.2.0",
+            mediaType: "application/json",
+            schemaKey: "schema",
+        },
+        {
+            version: "3.2.1",
+            mediaType: "application/json",
+            schemaKey: "schema",
+        },
+        {
+            version: "3.2.0",
+            mediaType: "application/json-seq",
+            schemaKey: "itemSchema",
+        },
+    ])(
+        "keeps OpenAPI $version $schemaKey reference siblings",
+        async ({ version, mediaType, schemaKey }) => {
+            const page = await compileOpenapi(
+                JSON.stringify({
+                    openapi: version,
+                    info: { title: "Orbit", version: "1.0.0" },
+                    components: {
+                        schemas: {
+                            Quantity: { type: "integer", minimum: 1 },
+                        },
+                    },
+                    paths: {
+                        "/quotes": {
+                            get: {
+                                operationId: "listQuotes",
+                                responses: {
+                                    "200": {
+                                        description: "Quantities",
+                                        content: {
+                                            [mediaType]: {
+                                                [schemaKey]: {
+                                                    $ref: "#/components/schemas/Quantity",
+                                                    maximum: 10,
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                }),
+            )
+            expect(operationJson(page.processedMarkdown)).toMatchObject({
+                responses: {
+                    "200": {
+                        content: {
+                            [mediaType]: {
+                                [schemaKey]: {
+                                    allOf: [{ type: "integer", minimum: 1 }],
+                                    maximum: 10,
+                                },
+                            },
+                        },
+                    },
+                },
+            })
+        },
+    )
+
     it("keeps OpenAPI 3.0 reference siblings ignored and plain refs inlined", async () => {
         const page = await compileOpenapi(
             JSON.stringify({
