@@ -39,6 +39,22 @@
                         ]
                     }
                 ]
+            },
+            {
+                "language": "fr",
+                "directory": "fr",
+                "versions": [
+                    {
+                        "version": "v3",
+                        "default": true,
+                        "directory": "fr/v3",
+                        "pages": ["fr/v3/index", "fr/v3/guides/setup"]
+                    },
+                    {
+                        "version": "v2",
+                        "href": "https://example.invalid/v2"
+                    }
+                ]
             }
         ]
     }

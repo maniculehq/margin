@@ -108,6 +108,22 @@ describe.skipIf(!runnable)("docs chrome layout", () => {
             "/guides/setup",
             "English v2 setup",
         ],
+        [
+            "desktop",
+            1440,
+            "/guides/setup",
+            "Français",
+            "/fr/v3/guides/setup",
+            "French v3 setup",
+        ],
+        [
+            "mobile",
+            390,
+            "/guides/setup",
+            "Français",
+            "/fr/v3/guides/setup",
+            "French v3 setup",
+        ],
         ["mobile", 390, "/untranslated", "Español", "/es", "Spanish home"],
         [
             "desktop",
@@ -190,6 +206,46 @@ describe.skipIf(!runnable)("docs chrome layout", () => {
             await context.close()
         }
     }, 45_000)
+
+    it.each(["/", "/es/v2"])(
+        "publishes root hreflang alternates for %s",
+        async (path) => {
+            const baseUrl = servers.get("locale-releases")?.baseUrl
+            const context = await browser.newContext()
+            const page = await context.newPage()
+            try {
+                await page.goto(`${baseUrl}${path}`, { waitUntil: "load" })
+                for (const [language, alternate] of [
+                    ["en", "/"],
+                    ["es", "/es/v2"],
+                    ["x-default", "/"],
+                ]) {
+                    const link = page.locator(
+                        `link[rel="alternate"][hreflang="${language}"]`,
+                    )
+                    expect(await link.count()).toBe(1)
+                    expect(await link.getAttribute("href")).toBe(
+                        `${baseUrl}${alternate}`,
+                    )
+                }
+            } finally {
+                await context.close()
+            }
+        },
+        45_000,
+    )
+
+    it("includes the authored root among sitemap hreflang alternates", async () => {
+        const baseUrl = servers.get("locale-releases")?.baseUrl
+        const xml = await (await fetch(`${baseUrl}/sitemap.xml`)).text()
+        for (const path of ["/", "/es/v2"]) {
+            const entry = xml
+                .split("<url>")
+                .find((url) => url.includes(`<loc>${baseUrl}${path}</loc>`))
+            expect(entry).toContain(`hreflang="en" href="${baseUrl}/"`)
+            expect(entry).toContain(`hreflang="x-default" href="${baseUrl}/"`)
+        }
+    })
 
     it("places the agent markdown directive early in the HTML", async () => {
         const html = await (
