@@ -488,7 +488,7 @@ function childRefScope(scope: RefScope, key: string): RefScope {
         key === "encoding"
     )
         return "object-map"
-    return key === "schema" ? "schema" : "object"
+    return key === "schema" || key === "itemSchema" ? "schema" : "object"
 }
 
 /**
@@ -519,13 +519,13 @@ function inlineRefs(
         const resolved = stack.has(ref[1])
             ? { $ref: ref[1], circular: true }
             : inlineRefs(root, target, new Set([...stack, ref[1]]), scope)
-        // OpenAPI 3.1 Schema Objects use JSON Schema: siblings of $ref still
+        // OpenAPI 3.1 and 3.2 Schema Objects use JSON Schema: siblings of $ref still
         // apply. Keep the referenced and local constraints independent rather
         // than flattening one over the other. Other Reference Objects retain
         // their existing rendering, including OpenAPI 3.0 schema references.
         if (
             scope !== "schema" ||
-            !root.openapi?.startsWith("3.1.") ||
+            !/^3\.[12]\./.test(root.openapi ?? "") ||
             entries.length === 1
         )
             return resolved
