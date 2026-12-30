@@ -93,7 +93,7 @@ Both requests should return the rendered page HTML. Open the same URLs in a brow
 
 Counterparts are matched by the page path remaining after removing locale and version prefixes. No translation-link frontmatter or component is required. In the example, `/intro` and `/es/intro` match because both have the remaining path `intro`. Renaming only the Spanish page to `introduccion.mdx` breaks that automatic match.
 
-For versioned pages, the switcher prefers the same version label in the destination locale. If the current page belongs to the default version and that label is unavailable, matching uses the destination locale's default version. An unversioned page remains unversioned. A non-default version absent from the destination locale does not fall back to a different release's counterpart.
+For versioned pages, the switcher prefers the same version label in the destination locale. If the current page belongs to the default version and that label is unavailable, matching uses the destination locale's default version. An external version `href` does not serve a local tree and is treated as an unavailable label. An unversioned page remains unversioned. A non-default version absent from the destination locale does not fall back to a different release's counterpart.
 
 Counterpart links are checked against pages that actually exist. If a translated counterpart is missing, the language switcher points to the destination locale's home page. When a non-default locale has no authored home page, it uses the first landing link from that locale's navigation. Include an `index.mdx` in each root, as in the example, to provide a predictable destination.
 

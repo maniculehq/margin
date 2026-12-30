@@ -110,7 +110,9 @@ Semantic Versioning once a stable public API is published.
 ### Fixed
 
 - Switching documentation languages preserves matching product releases across
-  root and directory-backed versions, including on mobile.
+  root and directory-backed versions, including on mobile. External version
+  links do not block the local default-version fallback, and authored home
+  pages retain their `hreflang` alternates.
 - The open assistant panel stays below the docs header and ends at the
   bottom of the window. It used to be a header's height too tall, which hid
   the question box until the page was scrolled, and it slid under the header

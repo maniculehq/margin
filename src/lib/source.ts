@@ -1287,19 +1287,33 @@ export async function servedUrlsPresent(
 ): Promise<Set<string>> {
     if (!ctx.versionId || urls.length === 0) return new Set()
     const content = versionContent.get(`${ctx.site.id}:${ctx.versionId}`)
-    if (content)
-        return new Set(urls.filter((url) => content.byServedUrl.has(url)))
-    const rows = await db
-        .select({ servedUrl: schema.docsPage.servedUrl })
-        .from(schema.docsPage)
-        .where(
-            and(
-                eq(schema.docsPage.versionId, ctx.versionId),
-                eq(schema.docsPage.siteId, ctx.site.id),
-                inArray(schema.docsPage.servedUrl, [...urls]),
-            ),
+    // Partition rebasing stores the authored root as "", but its public
+    // route is "/". Accept both spellings without advertising redirects as
+    // pages, or requiring existing versions to be re-ingested.
+    const present =
+        content?.byServedUrl ??
+        new Set(
+            (
+                await db
+                    .select({ servedUrl: schema.docsPage.servedUrl })
+                    .from(schema.docsPage)
+                    .where(
+                        and(
+                            eq(schema.docsPage.versionId, ctx.versionId),
+                            eq(schema.docsPage.siteId, ctx.site.id),
+                            inArray(
+                                schema.docsPage.servedUrl,
+                                urls.includes("/") ? [...urls, ""] : [...urls],
+                            ),
+                        ),
+                    )
+            ).map((row) => row.servedUrl),
         )
-    return new Set(rows.map((row) => row.servedUrl))
+    return new Set(
+        urls.filter(
+            (url) => present.has(url) || (url === "/" && present.has("")),
+        ),
+    )
 }
 
 /**

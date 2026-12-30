@@ -59,7 +59,7 @@ Author English content in `en/` and Spanish content in `es/`, then publish. Keep
 - A default product version in its own directory retains the version prefix; a default product version spanning the locale root has no version prefix.
 - Published paths are relative to the documentation origin and any site base path.
 - Counterparts match the page path remaining after locale and version prefixes are removed.
-- Locale switching prefers the same version label in the destination locale. If the current page belongs to the default version and the label is unavailable, counterpart matching uses the destination locale's default version.
+- Locale switching prefers the same version label in the destination locale. If the current page belongs to the default version and the label is unavailable, counterpart matching uses the destination locale's default version. External version `href` links do not serve local trees and count as unavailable labels.
 - Unversioned pages remain unversioned during counterpart matching.
 - A missing non-default version does not fall back to another release's counterpart.
 - Only existing pages qualify as translated counterparts.

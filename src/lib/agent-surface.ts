@@ -61,7 +61,9 @@ export function buildSitemapXml(
     const visibleLocales = ctx.localesManifest.filter(
         (entry) => entry.hidden !== true,
     )
-    const served = new Set(pages.map((page) => page.data.servedUrl))
+    // The authored root may be stored as an empty string; counterparts use
+    // its public route, just as servedUrlsPresent does for the page head.
+    const served = new Set(pages.map((page) => page.data.servedUrl || "/"))
     const urls = pages.map((page) => {
         const mod = lastmodOf(page)
         const alternates =

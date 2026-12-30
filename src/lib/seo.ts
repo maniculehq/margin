@@ -52,8 +52,9 @@ export interface PageSeo {
  * Version roots are per locale (`localesManifest[].versionsManifest`): a
  * leading segment naming one of the active locale's subdirectory versions is
  * that version's tree, anything else is the locale's unprefixed tree. The
- * counterpart keeps the same label when the target locale has that version;
- * a default-version page otherwise lands on the target's default version,
+ * counterpart keeps the same label when the target locale has that local
+ * version (external hrefs do not serve a tree); a default-version page
+ * otherwise lands on the target's default version,
  * whose URL carries the label prefix when it lives in a subdirectory
  * (`/intro` ↔ `/es/v1/intro`). A non-default version the target lacks keeps
  * its label so the served-URL filter drops it.
@@ -66,6 +67,7 @@ export function localeCounterparts<
             label: string
             directory: string
             default: boolean
+            href?: string
         }>
     },
 >(
@@ -88,7 +90,9 @@ export function localeCounterparts<
     const active = locales.find((entry) =>
         activeLocale ? entry.locale === activeLocale : entry.default,
     )
-    const activeVersions = active?.versionsManifest ?? []
+    const activeVersions =
+        active?.versionsManifest.filter((entry) => entry.href === undefined) ??
+        []
     const prefixedVersion = activeVersions.find(
         (entry) => entry.directory.length > 0 && entry.label === slugs[0],
     )
@@ -100,10 +104,13 @@ export function localeCounterparts<
         prefixedVersion ??
         activeVersions.find((entry) => entry.default && !entry.directory)
     return locales.map((entry) => {
-        const sameLabel = entry.versionsManifest.find(
+        const localVersions = entry.versionsManifest.filter(
+            (candidate) => candidate.href === undefined,
+        )
+        const sameLabel = localVersions.find(
             (candidate) => candidate.label === version?.label,
         )
-        const targetDefault = entry.versionsManifest.find(
+        const targetDefault = localVersions.find(
             (candidate) => candidate.default,
         )
         const targetVersion =
