@@ -491,19 +491,97 @@ function childRefScope(scope: RefScope, key: string): RefScope {
     return key === "schema" || key === "itemSchema" ? "schema" : "object"
 }
 
+type AgentSchemaRefs = {
+    counts: Map<string, number>
+    visited: Set<string>
+    retained: Map<string, unknown>
+}
+
+function componentSchemaName(ref: string): string | undefined {
+    const name = /^#\/components\/schemas\/([^/]+)$/.exec(ref)?.[1]
+    return name?.replaceAll("~1", "/").replaceAll("~0", "~")
+}
+
+function schemaReferenceSiblings(
+    root: OpenapiDocument,
+    scope: RefScope,
+): boolean {
+    return scope === "schema" && /^3\.[12]\./.test(root.openapi ?? "")
+}
+
+/** Count references in the reachable graph, not in the expanded tree. */
+function countSchemaRefs(
+    root: OpenapiDocument,
+    node: unknown,
+    refs: AgentSchemaRefs,
+): void {
+    const pending: Array<{ node: unknown; scope: RefScope }> = [
+        { node, scope: "object" },
+    ]
+    while (pending.length) {
+        const current = pending.pop()
+        if (!current) break
+        const { node, scope } = current
+        if (Array.isArray(node)) {
+            for (const item of node) pending.push({ node: item, scope })
+            continue
+        }
+        if (typeof node !== "object" || node === null) continue
+        const entries = Object.entries(node)
+        const ref = entries.find(
+            ([key, value]) => key === "$ref" && typeof value === "string",
+        )?.[1]
+        if (
+            scope !== "schema-map" &&
+            scope !== "object-map" &&
+            typeof ref === "string" &&
+            ref.startsWith("#/")
+        ) {
+            const target = resolvePointer(root, ref)
+            if (target === undefined) continue
+            if (
+                schemaReferenceSiblings(root, scope) &&
+                componentSchemaName(ref) !== undefined
+            )
+                refs.counts.set(ref, (refs.counts.get(ref) ?? 0) + 1)
+            const key = JSON.stringify([scope, ref])
+            if (!refs.visited.has(key)) {
+                refs.visited.add(key)
+                pending.push({ node: target, scope })
+            }
+            if (!schemaReferenceSiblings(root, scope)) continue
+            for (const [key, value] of entries) {
+                if (key !== "$ref")
+                    pending.push({
+                        node: value,
+                        scope: childRefScope(scope, key),
+                    })
+            }
+            continue
+        }
+        for (const [key, value] of entries) {
+            pending.push({ node: value, scope: childRefScope(scope, key) })
+        }
+    }
+}
+
 /**
  * Inline local $refs for the agent-markdown rendering (the served page
- * dereferences client-side on its own). Cycles stop at the re-entered ref —
- * the pointer string stays as the marker.
+ * dereferences client-side on its own). Shared OpenAPI 3.1/3.2 component
+ * schemas can stay as local references backed by emitted definitions.
  */
 function inlineRefs(
     root: OpenapiDocument,
     node: unknown,
     stack: Set<string>,
+    refs: AgentSchemaRefs,
     scope: RefScope = "object",
+    inDefinition = false,
 ): unknown {
     if (Array.isArray(node))
-        return node.map((n) => inlineRefs(root, n, stack, scope))
+        return node.map((n) =>
+            inlineRefs(root, n, stack, refs, scope, inDefinition),
+        )
     if (typeof node !== "object" || node === null) return node
     const entries = Object.entries(node)
     const ref = entries.find(([k, v]) => k === "$ref" && typeof v === "string")
@@ -516,25 +594,47 @@ function inlineRefs(
     ) {
         const target = resolvePointer(root, ref[1])
         if (target === undefined) return node
-        const resolved = stack.has(ref[1])
-            ? { $ref: ref[1], circular: true }
-            : inlineRefs(root, target, new Set([...stack, ref[1]]), scope)
+        // Retain shared component definitions rather than duplicating them.
+        // A bounded inline depth also keeps long single-use reference paths compact.
+        const retain =
+            schemaReferenceSiblings(root, scope) &&
+            componentSchemaName(ref[1]) !== undefined &&
+            (inDefinition ||
+                (refs.counts.get(ref[1]) ?? 0) > 1 ||
+                stack.has(ref[1]) ||
+                stack.size >= 16)
+        if (retain) refs.retained.set(ref[1], target)
+        const resolved = retain
+            ? { $ref: ref[1] }
+            : stack.has(ref[1])
+              ? { $ref: ref[1], circular: true }
+              : inlineRefs(
+                    root,
+                    target,
+                    new Set([...stack, ref[1]]),
+                    refs,
+                    scope,
+                    inDefinition,
+                )
         // OpenAPI 3.1 and 3.2 Schema Objects use JSON Schema: siblings of $ref still
         // apply. Keep the referenced and local constraints independent rather
         // than flattening one over the other. Other Reference Objects retain
         // their existing rendering, including OpenAPI 3.0 schema references.
-        if (
-            scope !== "schema" ||
-            !/^3\.[12]\./.test(root.openapi ?? "") ||
-            entries.length === 1
-        )
+        if (!schemaReferenceSiblings(root, scope) || entries.length === 1)
             return resolved
         const siblings = Object.fromEntries(
             entries
                 .filter(([key]) => key !== "$ref")
                 .map(([key, value]) => [
                     key,
-                    inlineRefs(root, value, stack, childRefScope(scope, key)),
+                    inlineRefs(
+                        root,
+                        value,
+                        stack,
+                        refs,
+                        childRefScope(scope, key),
+                        inDefinition,
+                    ),
                 ]),
         )
         return {
@@ -548,9 +648,53 @@ function inlineRefs(
     return Object.fromEntries(
         entries.map(([k, v]) => [
             k,
-            inlineRefs(root, v, stack, childRefScope(scope, k)),
+            inlineRefs(
+                root,
+                v,
+                stack,
+                refs,
+                childRefScope(scope, k),
+                inDefinition,
+            ),
         ]),
     )
+}
+
+/** Include only definitions reachable from the emitted detail, including their dependencies. */
+function referencedSchemas(
+    root: OpenapiDocument,
+    detail: unknown,
+    refs: AgentSchemaRefs,
+): Record<string, unknown> {
+    const definitions = new Map<string, unknown>()
+    if (!refs.retained.size) return {}
+    const pending = [detail]
+    while (pending.length) {
+        const node = pending.pop()
+        if (typeof node !== "object" || node === null) continue
+        if ("$ref" in node && typeof node.$ref === "string") {
+            const name = componentSchemaName(node.$ref)
+            const target = refs.retained.get(node.$ref)
+            if (
+                name !== undefined &&
+                target !== undefined &&
+                !definitions.has(name)
+            ) {
+                const definition = inlineRefs(
+                    root,
+                    target,
+                    new Set([node.$ref]),
+                    refs,
+                    "schema",
+                    true,
+                )
+                definitions.set(name, definition)
+                pending.push(definition)
+            }
+        }
+        for (const value of Object.values(node)) pending.push(value)
+    }
+    return Object.fromEntries(definitions)
 }
 
 const operationShapeSchema = z
@@ -686,8 +830,24 @@ export function operationMarkdownBody(
         typeof pathItem === "object" && pathItem !== null
             ? Object.entries(pathItem).find(([k]) => k === method)?.[1]
             : undefined
+    const rawInheritedParams =
+        typeof pathItem === "object" &&
+        pathItem !== null &&
+        "parameters" in pathItem &&
+        Array.isArray(pathItem.parameters)
+            ? pathItem.parameters
+            : []
+    const refs: AgentSchemaRefs = {
+        counts: new Map(),
+        visited: new Set(),
+        retained: new Map(),
+    }
+    if (/^3\.[12]\./.test(document.openapi ?? "")) {
+        countSchemaRefs(document, rawOperation, refs)
+        countSchemaRefs(document, rawInheritedParams, refs)
+    }
     const operation = operationShapeSchema.safeParse(
-        inlineRefs(document, rawOperation, new Set()),
+        inlineRefs(document, rawOperation, new Set(), refs),
     )
     const lines: string[] = [
         "webhook" in target
@@ -711,13 +871,12 @@ export function operationMarkdownBody(
         )
 
     // Path-item-level parameters apply to every operation under the path.
-    const inheritedParams =
-        typeof pathItem === "object" &&
-        pathItem !== null &&
-        "parameters" in pathItem &&
-        Array.isArray(pathItem.parameters)
-            ? inlineRefs(document, pathItem.parameters, new Set())
-            : []
+    const inheritedParams = inlineRefs(
+        document,
+        rawInheritedParams,
+        new Set(),
+        refs,
+    )
     // OpenAPI identifies a parameter by its name and location. An operation
     // replaces an inherited parameter with the same identity, but retains the
     // other inherited parameters.
@@ -803,12 +962,15 @@ export function operationMarkdownBody(
             document,
             usedSchemes,
             new Set(),
+            refs,
             "opaque",
         )
     if (parameters.length) detail.parameters = parameters
     if (op.requestBody !== undefined) detail.requestBody = op.requestBody
     if (op.responses) detail.responses = op.responses
     if (includeSchema && Object.keys(detail).length > 0) {
+        const schemas = referencedSchemas(document, detail, refs)
+        if (Object.keys(schemas).length) detail.components = { schemas }
         lines.push(
             "",
             "## OpenAPI",

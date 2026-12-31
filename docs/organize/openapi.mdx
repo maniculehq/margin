@@ -5,6 +5,8 @@ description: Add generated endpoint pages to navigation and diagnose specificati
 
 Margin generates endpoint pages and an interactive playground from a local OpenAPI specification. Add the specification to your docs folder, then connect its operations to `docs.json` navigation; no endpoint MDX file is required.
 
+OpenAPI 3.1 and 3.2 agent Markdown may retain local schema references with their definitions under `components.schemas` in the same JSON block. Consumers can resolve those references locally; ordinary inline schemas remain supported.
+
 <Prompt description="Or have your coding agent do this page" actions={["copy", "claude", "codex", "cursor", "claude-web", "chatgpt"]}>
 Generate an API reference for my docs from my OpenAPI spec. Fetch https://margin.manicule.com/docs/organize/openapi.md and follow it.
 </Prompt>
