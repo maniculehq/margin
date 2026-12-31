@@ -219,6 +219,9 @@ describe("generated OpenAPI agent markdown", () => {
             }),
         )
         expect(operationJson(page.processedMarkdown)).toMatchObject({
+            components: {
+                schemas: { Quantity: { type: "integer", minimum: 1 } },
+            },
             requestBody: {
                 content: {
                     "application/json": {
@@ -235,10 +238,16 @@ describe("generated OpenAPI agent markdown", () => {
                                     description: "Quote currency",
                                 },
                                 quantity: {
-                                    allOf: [{ type: "integer", minimum: 1 }],
+                                    allOf: [
+                                        {
+                                            $ref: "#/components/schemas/Quantity",
+                                        },
+                                    ],
                                     maximum: 10,
                                 },
-                                plain: { type: "integer", minimum: 1 },
+                                plain: {
+                                    $ref: "#/components/schemas/Quantity",
+                                },
                             },
                         },
                     },
@@ -249,7 +258,9 @@ describe("generated OpenAPI agent markdown", () => {
                     headers: {
                         schema: {
                             schema: {
-                                allOf: [{ type: "integer", minimum: 1 }],
+                                allOf: [
+                                    { $ref: "#/components/schemas/Quantity" },
+                                ],
                                 maximum: 12,
                             },
                         },
@@ -260,7 +271,9 @@ describe("generated OpenAPI agent markdown", () => {
                                 items: {
                                     minimum: 2,
                                     allOf: [
-                                        { type: "integer", minimum: 1 },
+                                        {
+                                            $ref: "#/components/schemas/Quantity",
+                                        },
                                         { maximum: 10 },
                                     ],
                                 },
@@ -270,6 +283,111 @@ describe("generated OpenAPI agent markdown", () => {
                 },
             },
         })
+    })
+
+    it("includes referenced definitions for ordinary reuse and recursion", async () => {
+        const page = await compileOpenapi(
+            JSON.stringify({
+                openapi: "3.1.0",
+                info: { title: "Orbit", version: "1.0.0" },
+                components: {
+                    schemas: {
+                        Address: {
+                            type: "object",
+                            properties: {
+                                postalCode: {
+                                    $ref: "#/components/schemas/PostalCode",
+                                },
+                            },
+                        },
+                        PostalCode: { type: "string" },
+                        Category: {
+                            type: "object",
+                            properties: {
+                                parent: {
+                                    $ref: "#/components/schemas/Category",
+                                },
+                            },
+                        },
+                        Unused: { type: "integer" },
+                    },
+                },
+                paths: {
+                    "/orders": {
+                        get: {
+                            operationId: "getOrders",
+                            responses: {
+                                "200": {
+                                    description: "Order",
+                                    content: {
+                                        "application/json": {
+                                            schema: {
+                                                type: "object",
+                                                properties: {
+                                                    billing: {
+                                                        $ref: "#/components/schemas/Address",
+                                                    },
+                                                    shipping: {
+                                                        $ref: "#/components/schemas/Address",
+                                                    },
+                                                    category: {
+                                                        $ref: "#/components/schemas/Category",
+                                                    },
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            }),
+        )
+        const json = operationJson(page.processedMarkdown)
+        expect(json).toMatchObject({
+            components: {
+                schemas: {
+                    Address: {
+                        type: "object",
+                        properties: {
+                            postalCode: {
+                                $ref: "#/components/schemas/PostalCode",
+                            },
+                        },
+                    },
+                    PostalCode: { type: "string" },
+                    Category: {
+                        type: "object",
+                        properties: {
+                            parent: { $ref: "#/components/schemas/Category" },
+                        },
+                    },
+                },
+            },
+            responses: {
+                "200": {
+                    content: {
+                        "application/json": {
+                            schema: {
+                                properties: {
+                                    billing: {
+                                        $ref: "#/components/schemas/Address",
+                                    },
+                                    shipping: {
+                                        $ref: "#/components/schemas/Address",
+                                    },
+                                    category: {
+                                        $ref: "#/components/schemas/Category",
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        })
+        expect(page.processedMarkdown).not.toContain("Unused")
     })
 
     it.each([
