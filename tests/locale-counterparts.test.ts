@@ -2,13 +2,16 @@ import { describe, expect, it } from "vitest"
 import { localeCounterparts } from "@/lib/seo"
 
 const versions = (
-    entries: Array<[label: string, directory: string, isDefault: boolean]>,
+    entries: Array<
+        [label: string, directory: string, isDefault: boolean, href?: string]
+    >,
 ) =>
-    entries.map(([label, directory, isDefault], seq) => ({
+    entries.map(([label, directory, isDefault, href], seq) => ({
         label,
         directory,
         default: isDefault,
         seq,
+        ...(href === undefined ? {} : { href }),
     }))
 
 const urlsByLocale = (
@@ -114,5 +117,54 @@ describe("localeCounterparts", () => {
         expect(
             urlsByLocale(localeCounterparts("/pricing", null, sharedLabels)),
         ).toEqual({ en: "/pricing", de: "/de/pricing" })
+    })
+
+    const mixedRoots = [
+        {
+            locale: "en",
+            default: true,
+            versionsManifest: versions([["v2", "", true]]),
+        },
+        {
+            locale: "es",
+            default: false,
+            versionsManifest: versions([
+                ["v3", "v3", true],
+                ["v2", "v2", false],
+            ]),
+        },
+    ]
+
+    it("preserves a shared release across root and directory layouts", () => {
+        expect(
+            urlsByLocale(localeCounterparts("/guides/setup", null, mixedRoots)),
+        ).toEqual({ en: "/guides/setup", es: "/es/v2/guides/setup" })
+    })
+
+    it("falls back to a local default when the matching version is an external link", () => {
+        const externalRelease = [
+            mixedRoots[0],
+            {
+                locale: "es",
+                default: false,
+                versionsManifest: versions([
+                    ["v3", "v3", true],
+                    ["v2", "", false, "https://example.invalid/v2"],
+                ]),
+            },
+        ]
+        expect(
+            urlsByLocale(
+                localeCounterparts("/guides/setup", null, externalRelease),
+            ),
+        ).toEqual({ en: "/guides/setup", es: "/es/v3/guides/setup" })
+    })
+
+    it("matches a directory-backed release back to the locale root", () => {
+        expect(
+            urlsByLocale(
+                localeCounterparts("/es/v2/guides/setup", "es", mixedRoots),
+            ),
+        ).toEqual({ en: "/guides/setup", es: "/es/v2/guides/setup" })
     })
 })

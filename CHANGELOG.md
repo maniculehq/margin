@@ -109,6 +109,10 @@ Semantic Versioning once a stable public API is published.
 
 ### Fixed
 
+- Switching documentation languages preserves matching product releases across
+  root and directory-backed versions, including on mobile. External version
+  links do not block the local default-version fallback, and authored home
+  pages retain their `hreflang` alternates.
 - MCP and the agent context bundle extract code examples from the authored
   agent rendition when one is present.
 - The open assistant panel stays below the docs header and ends at the

@@ -52,8 +52,9 @@ export interface PageSeo {
  * Version roots are per locale (`localesManifest[].versionsManifest`): a
  * leading segment naming one of the active locale's subdirectory versions is
  * that version's tree, anything else is the locale's unprefixed tree. The
- * counterpart keeps the same label when the target locale has that version;
- * a default-version page otherwise lands on the target's default version,
+ * counterpart keeps the same label when the target locale has that local
+ * version (external hrefs do not serve a tree); a default-version page
+ * otherwise lands on the target's default version,
  * whose URL carries the label prefix when it lives in a subdirectory
  * (`/intro` ↔ `/es/v1/intro`). A non-default version the target lacks keeps
  * its label so the served-URL filter drops it.
@@ -66,6 +67,7 @@ export function localeCounterparts<
             label: string
             directory: string
             default: boolean
+            href?: string
         }>
     },
 >(
@@ -88,38 +90,38 @@ export function localeCounterparts<
     const active = locales.find((entry) =>
         activeLocale ? entry.locale === activeLocale : entry.default,
     )
-    const activeVersions = active?.versionsManifest ?? []
-    const version = activeVersions.find(
+    const activeVersions =
+        active?.versionsManifest.filter((entry) => entry.href === undefined) ??
+        []
+    const prefixedVersion = activeVersions.find(
         (entry) => entry.directory.length > 0 && entry.label === slugs[0],
     )
-    const rest = version ? slugs.slice(1) : slugs
+    const rest = prefixedVersion ? slugs.slice(1) : slugs
     // The unprefixed tree IS the default version only when that version
     // spans the locale root (directory ""); with a subdirectory default the
     // unprefixed pages are unversioned and stay unprefixed everywhere.
-    const activeDefault = activeVersions.find((entry) => entry.default)
-    const inDefaultVersion = version
-        ? version.default
-        : activeDefault !== undefined && activeDefault.directory.length === 0
+    const version =
+        prefixedVersion ??
+        activeVersions.find((entry) => entry.default && !entry.directory)
     return locales.map((entry) => {
-        const sameLabel =
-            version !== undefined &&
-            entry.versionsManifest.some(
-                (candidate) =>
-                    candidate.directory.length > 0 &&
-                    candidate.label === version.label,
-            )
-        const targetDefault = entry.versionsManifest.find(
+        const localVersions = entry.versionsManifest.filter(
+            (candidate) => candidate.href === undefined,
+        )
+        const sameLabel = localVersions.find(
+            (candidate) => candidate.label === version?.label,
+        )
+        const targetDefault = localVersions.find(
             (candidate) => candidate.default,
         )
-        const versionSlugs = sameLabel
-            ? [version.label]
-            : inDefaultVersion
-              ? targetDefault && targetDefault.directory.length > 0
-                  ? [targetDefault.label]
-                  : []
-              : version
-                ? [version.label]
+        const targetVersion =
+            sameLabel ?? (version?.default ? targetDefault : undefined)
+        const versionSlugs = targetVersion
+            ? targetVersion.directory
+                ? [targetVersion.label]
                 : []
+            : version && !version.default
+              ? [version.label]
+              : []
         return {
             entry,
             locale: entry.locale,

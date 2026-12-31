@@ -166,6 +166,7 @@ const searchCorpusUrl = `data:application/gzip;base64,${gzipSync(
 async function seedSite(
     input: {
         preview?: string
+        emptyRoot?: boolean
         config?: Record<string, unknown>
         seo?: Record<string, unknown>
     } = {},
@@ -200,7 +201,10 @@ async function seedSite(
                 siteId: siteId,
                 path: page.path,
                 url: page.servedUrl,
-                servedUrl: page.servedUrl,
+                servedUrl:
+                    input.emptyRoot && page.servedUrl === "/"
+                        ? ""
+                        : page.servedUrl,
                 slugs: page.servedUrl.split("/").filter(Boolean),
                 localeLabel: page.locale,
                 hidden: page.hidden ?? false,
@@ -251,6 +255,27 @@ async function renderDocument(hostname: string, path: string) {
 }
 
 describe.skipIf(!hasDocsDb)("docs request resolution statements", () => {
+    test.each(["cold", "warm"])(
+        "%s served-URL presence recognizes an authored root stored empty",
+        async (cache) => {
+            const { siteId, hostname } = await seedSite({ emptyRoot: true })
+            try {
+                const request = requestFor(hostname, "/")
+                const ctx = await resolveSiteVersion(request)
+                if (cache === "warm") await resolveDocsContext(request)
+                const { result, statements } = await capture(() =>
+                    servedUrlsPresent(ctx, ["/", "/fr", "/missing"]),
+                )
+                expect([...result].sort()).toEqual(["/", "/fr"])
+                expect(statements.filter(readsServedUrl)).toHaveLength(
+                    cache === "cold" ? 1 : 0,
+                )
+            } finally {
+                await dropSite(siteId)
+            }
+        },
+    )
+
     test("a warm SSR document reads the pointer once and never queries served_url", async () => {
         const { siteId, hostname } = await seedSite()
         try {
