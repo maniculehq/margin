@@ -428,7 +428,7 @@ describe.skipIf(!runnable)("docs chrome layout", () => {
     )
 
     it("serves self-contained OpenAPI references in agent Markdown", async () => {
-        const url = `${servers.get("acme")?.baseUrl}/api-reference/payments/create-payment`
+        const url = `${servers.get("acme")?.baseUrl}/api-reference/payments/create-a-payment`
         const response = await fetch(`${url}.md`)
         expect(response.status).toBe(200)
         const markdown = await response.text()
