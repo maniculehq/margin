@@ -22,6 +22,10 @@ import {
 import { normalizeDocUrl, wantsMarkdown } from "@/lib/agent-content"
 import { siteScope, siteUrlFromRequest, withBase } from "@/lib/base-path"
 import { emitEvent } from "@/lib/observability"
+import {
+    createPageRenderCoalescer,
+    pageRenderCoalesceKey,
+} from "@/lib/page-coalesce"
 import { originFromRequest, slugsToMarkdownPath } from "@/lib/shared"
 import { ssrSnapshotAdapter } from "@/lib/ssr-snapshot"
 import { getDocsMarkdown } from "@/routes/{$}[.]md"
@@ -675,6 +679,16 @@ const discoveryMiddleware = createMiddleware().server(
     },
 )
 
+const pageRenderCoalesce = createPageRenderCoalescer()
+const pageRenderCoalesceMiddleware = createMiddleware().server(
+    async ({ next, request, context }) => {
+        const key = pageRenderCoalesceKey(request, siteScope().getStore())
+        if (key === null) return next()
+        const run = () => next()
+        return pageRenderCoalesce(key, request, run, run, context)
+    },
+)
+
 export const startInstance = createStart(() => {
     return {
         // Errors first so it sees everything; analytics stays ahead of the
@@ -693,6 +707,7 @@ export const startInstance = createStart(() => {
             shortCircuitMiddleware,
             // Wraps every middleware and route below that reads the site head.
             notFoundMiddleware,
+            pageRenderCoalesceMiddleware,
             discoveryMiddleware,
             // Sees the stamped Cache-Control/Vary so the 304 carries them.
             etagMiddleware,

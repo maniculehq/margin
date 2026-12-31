@@ -181,12 +181,12 @@ async function buildSearchServer(ctx: DocsContext, slugs: string[]) {
             }),
         }
     })
+    // Locale-aware tokenization/stemming: an es index built with English
+    // stemming misses inflected Spanish queries (review finding). Tags
+    // outside Orama's supported set keep the English tokenizer — still
+    // substring-capable, never a crash.
+    // https://docs.orama.com/docs/orama-js/supported-languages
     const server = createSearchAPI("advanced", {
-        // Locale-aware tokenization/stemming: an es index built with
-        // English stemming misses inflected Spanish queries (review
-        // finding). Tags outside Orama's supported set keep the English
-        // tokenizer — still substring-capable, never a crash.
-        // https://docs.orama.com/docs/orama-js/supported-languages
         language:
             ORAMA_LANGUAGES[(ctx.activeLocale ?? "en").split("-")[0] ?? "en"] ??
             "english",
