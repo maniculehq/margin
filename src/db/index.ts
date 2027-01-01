@@ -142,13 +142,29 @@ export async function readOnReplica<T>(
     work: (client: Db) => Promise<T>,
     missing: (result: T) => boolean,
 ): Promise<T> {
+    // A primary read can also lose its socket, including after replica
+    // lag sent us here. pg discards that connection before rejecting.
+    // Retry only immutable reads, once, on a fresh checkout.
+    const primary = async () => {
+        try {
+            return await work(db)
+        } catch (error) {
+            const parsed = replicaError.safeParse(error)
+            if (!parsed.success) throw error
+            const failure =
+                "cause" in parsed.data ? parsed.data.cause : parsed.data
+            if (!("code" in failure) || failure.code !== "ECONNRESET")
+                throw error
+            return work(db)
+        }
+    }
     const client = replica()
     const pool = client.$client
     if (
         client === db ||
         (pool.idleCount === 0 && pool.totalCount >= (pool.options.max ?? 10))
     ) {
-        return work(db)
+        return primary()
     }
     let result: T
     try {
@@ -164,9 +180,9 @@ export async function readOnReplica<T>(
         ) {
             throw error
         }
-        return work(db)
+        return primary()
     }
-    return missing(result) ? work(db) : result
+    return missing(result) ? primary() : result
 }
 
 export { db, schema }
