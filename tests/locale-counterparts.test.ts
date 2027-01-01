@@ -160,6 +160,23 @@ describe("localeCounterparts", () => {
         ).toEqual({ en: "/guides/setup", es: "/es/v3/guides/setup" })
     })
 
+    it("skips non-default root releases when selecting a translation", () => {
+        const locales = [
+            mixedRoots[0],
+            {
+                locale: "es",
+                default: false,
+                versionsManifest: versions([
+                    ["v3", "v3", true],
+                    ["v2", "", false],
+                ]),
+            },
+        ]
+        expect(
+            urlsByLocale(localeCounterparts("/setup", null, locales)),
+        ).toEqual({ en: "/setup", es: "/es/v3/setup" })
+    })
+
     it("matches a directory-backed release back to the locale root", () => {
         expect(
             urlsByLocale(

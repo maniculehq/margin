@@ -74,7 +74,10 @@ export function buildSitemapXml(
                       resolveActiveLocale(page.slugs, ctx.localesManifest)
                           .locale,
                       visibleLocales,
-                  ).filter((counterpart) => served.has(counterpart.url))
+                  ).filter(
+                      (counterpart) =>
+                          counterpart.reciprocal && served.has(counterpart.url),
+                  )
         const alternateLinks = alternates.flatMap((counterpart) => {
             const href = escapeXml(
                 siteUrlOf(

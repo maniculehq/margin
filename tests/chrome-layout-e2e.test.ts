@@ -235,6 +235,40 @@ describe.skipIf(!runnable)("docs chrome layout", () => {
         45_000,
     )
 
+    it("omits one-way release fallbacks from page alternates", async () => {
+        const baseUrl = servers.get("locale-releases")?.baseUrl
+        const page = await browser.newPage()
+        try {
+            await page.goto(`${baseUrl}/es/v3/guides/setup`)
+            expect(
+                await page
+                    .locator('link[rel="alternate"][hreflang="fr"]')
+                    .getAttribute("href"),
+            ).toBe(`${baseUrl}/fr/v3/guides/setup`)
+            expect(
+                await page
+                    .locator('link[rel="alternate"][hreflang="en"]')
+                    .count(),
+            ).toBe(0)
+        } finally {
+            await page.close()
+        }
+    }, 45_000)
+
+    it("omits one-way release fallbacks from sitemap alternates", async () => {
+        const baseUrl = servers.get("locale-releases")?.baseUrl
+        const xml = await (await fetch(`${baseUrl}/sitemap.xml`)).text()
+        const entry = xml
+            .split("<url>")
+            .find((url) =>
+                url.includes(`<loc>${baseUrl}/es/v3/guides/setup</loc>`),
+            )
+        expect(entry).toContain(
+            `hreflang="fr" href="${baseUrl}/fr/v3/guides/setup"`,
+        )
+        expect(entry).not.toContain('hreflang="en"')
+    })
+
     it("includes the authored root among sitemap hreflang alternates", async () => {
         const baseUrl = servers.get("locale-releases")?.baseUrl
         const xml = await (await fetch(`${baseUrl}/sitemap.xml`)).text()
