@@ -149,6 +149,113 @@ describe("generated OpenAPI agent markdown", () => {
         return JSON.parse(json)
     }
 
+    it("expands response links whose names match example fields", async () => {
+        const link = { $ref: "#/components/links/ListWidgets" }
+        const page = await compileOpenapi(
+            JSON.stringify({
+                openapi: "3.1.0",
+                info: { title: "Orbit", version: "1.0.0" },
+                components: {
+                    links: { ListWidgets: { operationId: "listWidgets" } },
+                },
+                paths: {
+                    "/widgets": {
+                        get: {
+                            operationId: "listWidgets",
+                            responses: {
+                                "200": {
+                                    description: "Widgets",
+                                    links: {
+                                        example: link,
+                                        value: link,
+                                        examples: link,
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            }),
+        )
+        expect(operationJson(page.processedMarkdown)).toMatchObject({
+            responses: {
+                "200": {
+                    links: {
+                        example: { operationId: "listWidgets" },
+                        value: { operationId: "listWidgets" },
+                        examples: { operationId: "listWidgets" },
+                    },
+                },
+            },
+        })
+    })
+
+    it.each(["3.1.0", "3.2.0"])(
+        "preserves literal reference payloads in OpenAPI %s",
+        async (openapi) => {
+            const payload = { $ref: "#/components/schemas/Widget" }
+            const page = await compileOpenapi(
+                JSON.stringify({
+                    openapi,
+                    info: { title: "Orbit", version: "1.0.0" },
+                    components: {
+                        schemas: {
+                            Pointer: { type: "object" },
+                            Widget: { type: "string" },
+                        },
+                        examples: { Sample: { value: payload } },
+                    },
+                    paths: {
+                        "/widgets": {
+                            get: {
+                                operationId: "listWidgets",
+                                responses: {
+                                    "200": {
+                                        description: "Widget pointer",
+                                        content: {
+                                            "application/json": {
+                                                schema: {
+                                                    $ref: "#/components/schemas/Pointer",
+                                                    default: payload,
+                                                    const: payload,
+                                                    enum: [payload],
+                                                    examples: [payload],
+                                                },
+                                                examples: {
+                                                    sample: {
+                                                        $ref: "#/components/examples/Sample",
+                                                    },
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                }),
+            )
+            expect(operationJson(page.processedMarkdown)).toMatchObject({
+                responses: {
+                    "200": {
+                        content: {
+                            "application/json": {
+                                schema: {
+                                    allOf: [{ type: "object" }],
+                                    default: payload,
+                                    const: payload,
+                                    enum: [payload],
+                                    examples: [payload],
+                                },
+                                examples: { sample: { value: payload } },
+                            },
+                        },
+                    },
+                },
+            })
+        },
+    )
+
     it("keeps OpenAPI 3.1 schema reference siblings in request and response docs", async () => {
         const page = await compileOpenapi(
             JSON.stringify({

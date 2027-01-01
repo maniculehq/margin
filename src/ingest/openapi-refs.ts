@@ -11,8 +11,16 @@ export function resolvePointer(root: unknown, ref: string): unknown {
     return node
 }
 
-type RefScope = "object" | "object-map" | "schema" | "schema-map" | "opaque"
+type RefScope =
+    "object" | "object-map" | "schema" | "schema-map" | "opaque" | "literal"
 
+const literalSchemaKeys = new Set([
+    "default",
+    "const",
+    "enum",
+    "examples",
+    "example",
+])
 const schemaMapKeys = new Set([
     "properties",
     "patternProperties",
@@ -42,19 +50,19 @@ function childRefScope(scope: RefScope, key: string): RefScope {
     if (scope === "schema-map") return "schema"
     if (scope === "object-map") return "object"
     if (scope === "schema") {
+        if (literalSchemaKeys.has(key)) return "literal"
         if (schemaMapKeys.has(key)) return "schema-map"
         if (subschemaKeys.has(key)) return "schema"
         return "opaque"
     }
-    if (
-        scope === "opaque" ||
-        key === "example" ||
-        key === "examples" ||
-        key.startsWith("x-")
-    )
-        return "opaque"
+    if (scope === "opaque" || key.startsWith("x-")) return "opaque"
+    // Named Example Objects can be references, but their payloads are data.
+    if (key === "example" || key === "value") return "literal"
     // Map keys are user-authored names, not OpenAPI field names.
     if (
+        key === "examples" ||
+        key === "links" ||
+        key === "callbacks" ||
         key === "content" ||
         key === "headers" ||
         key === "responses" ||
@@ -92,6 +100,7 @@ function countSchemaRefs(
         const current = pending.pop()
         if (!current) break
         const { node, scope } = current
+        if (scope === "literal") continue
         if (Array.isArray(node)) {
             for (const item of node) pending.push({ node: item, scope })
             continue
@@ -148,6 +157,7 @@ function inlineRefs(
     scope: RefScope = "object",
     inDefinition = false,
 ): unknown {
+    if (scope === "literal") return node
     if (Array.isArray(node))
         return node.map((n) =>
             inlineRefs(root, n, stack, refs, scope, inDefinition),
@@ -238,11 +248,19 @@ function referencedSchemas(
 ): Record<string, unknown> {
     const definitions = new Map<string, unknown>()
     if (!refs.retained.size) return {}
-    const pending = [detail]
+    const pending: Array<{ node: unknown; scope: RefScope }> = [
+        { node: detail, scope: "object" },
+    ]
     while (pending.length) {
-        const node = pending.pop()
+        const current = pending.pop()
+        if (!current || current.scope === "literal") continue
+        const { node, scope } = current
         if (typeof node !== "object" || node === null) continue
-        if ("$ref" in node && typeof node.$ref === "string") {
+        if (
+            scope === "schema" &&
+            "$ref" in node &&
+            typeof node.$ref === "string"
+        ) {
             const name = componentSchemaName(node.$ref)
             const target = refs.retained.get(node.$ref)
             if (
@@ -259,10 +277,14 @@ function referencedSchemas(
                     true,
                 )
                 definitions.set(name, definition)
-                pending.push(definition)
+                pending.push({ node: definition, scope: "schema" })
             }
         }
-        for (const value of Object.values(node)) pending.push(value)
+        for (const [key, value] of Object.entries(node))
+            pending.push({
+                node: value,
+                scope: Array.isArray(node) ? scope : childRefScope(scope, key),
+            })
     }
     return Object.fromEntries(definitions)
 }
