@@ -532,6 +532,155 @@ describe("generated OpenAPI agent markdown", () => {
         expect(page.processedMarkdown).not.toContain('"allOf"')
     })
 
+    it("preserves escaped component schema names in retained references", async () => {
+        const name = "Order~Draft/Line"
+        const ref = { $ref: "#/components/schemas/Order~0Draft~1Line" }
+        const definition = { type: "string", minLength: 1 }
+        const page = await compileOpenapi(
+            JSON.stringify({
+                openapi: "3.1.0",
+                info: { title: "Orbit", version: "1.0.0" },
+                components: { schemas: { [name]: definition } },
+                paths: {
+                    "/orders": {
+                        get: {
+                            operationId: "getOrders",
+                            responses: {
+                                "200": {
+                                    description: "ok",
+                                    content: {
+                                        "application/json": {
+                                            schema: {
+                                                type: "object",
+                                                properties: {
+                                                    first: ref,
+                                                    second: ref,
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            }),
+        )
+        expect(operationJson(page.processedMarkdown)).toEqual({
+            responses: {
+                "200": {
+                    description: "ok",
+                    content: {
+                        "application/json": {
+                            schema: {
+                                type: "object",
+                                properties: { first: ref, second: ref },
+                            },
+                        },
+                    },
+                },
+            },
+            components: { schemas: { [name]: definition } },
+        })
+    })
+
+    it.each([16, 17])(
+        "keeps a single-use schema chain of %i references resolvable",
+        async (length) => {
+            const schemaRef = (index: number) => ({
+                $ref: `#/components/schemas/Value${index}`,
+            })
+            const leaf = { type: "string" }
+            const schemas = Object.fromEntries(
+                Array.from({ length }, (_, index) => [
+                    `Value${index}`,
+                    index === length - 1 ? leaf : schemaRef(index + 1),
+                ]),
+            )
+            const page = await compileOpenapi(
+                JSON.stringify({
+                    openapi: "3.1.0",
+                    info: { title: "Orbit", version: "1.0.0" },
+                    components: { schemas },
+                    paths: {
+                        "/values": {
+                            get: {
+                                operationId: "getValues",
+                                responses: {
+                                    "200": {
+                                        description: "ok",
+                                        content: {
+                                            "application/json": {
+                                                schema: schemaRef(0),
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                }),
+            )
+            expect(operationJson(page.processedMarkdown)).toEqual({
+                responses: {
+                    "200": {
+                        description: "ok",
+                        content: {
+                            "application/json": {
+                                schema: length === 16 ? leaf : schemaRef(16),
+                            },
+                        },
+                    },
+                },
+                ...(length === 17
+                    ? { components: { schemas: { Value16: leaf } } }
+                    : {}),
+            })
+        },
+    )
+
+    it("retains schemas shared exclusively by inherited and operation parameters", async () => {
+        const ref = { $ref: "#/components/schemas/Region" }
+        const definition = { type: "string", enum: ["us", "eu"] }
+        const inherited = { name: "region", in: "query", schema: ref }
+        const operation = { name: "destination", in: "query", schema: ref }
+        const page = await compileOpenapi(
+            JSON.stringify({
+                openapi: "3.1.0",
+                info: { title: "Orbit", version: "1.0.0" },
+                components: {
+                    schemas: {
+                        Region: definition,
+                        Unused: { type: "integer" },
+                    },
+                    parameters: {
+                        Region: inherited,
+                        Destination: operation,
+                    },
+                },
+                paths: {
+                    "/orders": {
+                        parameters: [
+                            { $ref: "#/components/parameters/Region" },
+                        ],
+                        get: {
+                            operationId: "getOrders",
+                            parameters: [
+                                { $ref: "#/components/parameters/Destination" },
+                            ],
+                            responses: { "200": { description: "ok" } },
+                        },
+                    },
+                },
+            }),
+        )
+        expect(operationJson(page.processedMarkdown)).toEqual({
+            parameters: [inherited, operation],
+            responses: { "200": { description: "ok" } },
+            components: { schemas: { Region: definition } },
+        })
+    })
+
     it("keeps inherited parameters unless the operation overrides the same name and location", async () => {
         const page = await compileOpenapi(
             JSON.stringify({
