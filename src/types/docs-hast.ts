@@ -80,8 +80,7 @@ const objectSchema = object({
 })
 
 export type StaticMdxExpressionResult =
-    | { ok: true; value: StaticMdxValue }
-    | { ok: false }
+    { ok: true; value: StaticMdxValue } | { ok: false }
 
 export function evaluateStaticMdxExpression(
     expression: unknown,

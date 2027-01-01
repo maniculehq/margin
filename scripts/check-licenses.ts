@@ -141,8 +141,7 @@ const SPDX_LICENSES = canonical(spdx.licenses)
 const SPDX_EXCEPTIONS = canonical(spdx.exceptions)
 
 export type LicenseVerdict =
-    | { valid: false; reason: string }
-    | { valid: true; allowed: boolean }
+    { valid: false; reason: string } | { valid: true; allowed: boolean }
 
 /** Parses an SPDX license expression and applies the allow-list. */
 export function evaluateLicense(expression: string): LicenseVerdict {

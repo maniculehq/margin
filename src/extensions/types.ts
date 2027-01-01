@@ -162,5 +162,4 @@ export interface DocsBrowserExtensions {
 
 /** One literal `<meta>` tag: `http-equiv` (e.g. `origin-trial`) or `name`. */
 export type HeadMeta =
-    | { httpEquiv: string; content: string }
-    | { name: string; content: string }
+    { httpEquiv: string; content: string } | { name: string; content: string }

@@ -22,8 +22,7 @@ export type HastFallbackReason =
     | "dynamic-attribute"
 
 export type PrepareHastResult =
-    | { ok: true; hast: HastRoot }
-    | { ok: false; fallback: HastFallbackReason }
+    { ok: true; hast: HastRoot } | { ok: false; fallback: HastFallbackReason }
 
 /** Elements whose adjacent whitespace never renders (block formatting). */
 const BLOCK_LEVEL_SIBLINGS = new Set([
