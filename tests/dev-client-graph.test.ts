@@ -59,6 +59,9 @@ it("keeps server-only modules out of the dev client graph", async () => {
         await client.transformRequest(url)
         const node = await client.moduleGraph.getModuleByUrl(url)
         for (const imported of node?.importedModules ?? []) {
+            // Vite's file-only entries track CSS plugin watch paths, including
+            // Tailwind globs. They have no resolved module to transform.
+            if (imported.type === "asset" && imported.id === null) continue
             const file = imported.file ?? imported.id ?? imported.url
             if (SERVER_ONLY.test(file)) reached.push(`${url} -> ${file}`)
             // Dependencies are not walked: what matters is which ones the

@@ -75,6 +75,7 @@ const REVIEWED: Array<{ names: string[]; license: string; reason: string }> = [
     {
         names: [
             "glob",
+            "graceful-fs",
             "lru-cache",
             "minimatch",
             "minipass",
