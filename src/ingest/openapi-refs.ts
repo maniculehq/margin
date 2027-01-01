@@ -58,9 +58,11 @@ function childRefScope(scope: RefScope, key: string): RefScope {
     if (scope === "opaque" || key.startsWith("x-")) return "opaque"
     // Named Example Objects can be references, but their payloads are data.
     if (key === "example" || key === "value") return "literal"
-    if (key === "examples") return "object-map"
     // Map keys are user-authored names, not OpenAPI field names.
     if (
+        key === "examples" ||
+        key === "links" ||
+        key === "callbacks" ||
         key === "content" ||
         key === "headers" ||
         key === "responses" ||
