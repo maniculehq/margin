@@ -845,8 +845,9 @@ const serverLoader = createServerFn({
                 page.data.servedUrl,
                 ctx.activeLocale,
                 visibleLocales,
-            ).map(({ entry, url }) => ({
+            ).map(({ entry, url, reciprocal }) => ({
                 entry,
+                reciprocal,
                 url,
                 home: entry.default ? "/" : `/${entry.locale}`,
             }))
@@ -878,8 +879,8 @@ const serverLoader = createServerFn({
             })
             return {
                 header,
-                seo: candidates.flatMap(({ entry, url }) =>
-                    present.has(url)
+                seo: candidates.flatMap(({ entry, url, reciprocal }) =>
+                    reciprocal && present.has(url)
                         ? [
                               {
                                   language: entry.locale,

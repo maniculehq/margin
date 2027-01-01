@@ -74,7 +74,13 @@ export function localeCounterparts<
     servedUrl: string,
     activeLocale: string | null,
     locales: readonly T[],
-): Array<{ entry: T; locale: string; default: boolean; url: string }> {
+): Array<{
+    entry: T
+    locale: string
+    default: boolean
+    url: string
+    reciprocal: boolean
+}> {
     // Drop the leading /<locale> segment (whole-segment match only) with
     // plain string ops — a RegExp built from the locale trips semgrep's
     // non-literal-regexp rule and recompiles per request.
@@ -90,25 +96,32 @@ export function localeCounterparts<
     const active = locales.find((entry) =>
         activeLocale ? entry.locale === activeLocale : entry.default,
     )
-    const activeVersions =
-        active?.versionsManifest.filter((entry) => entry.href === undefined) ??
-        []
-    const prefixedVersion = activeVersions.find(
-        (entry) => entry.directory.length > 0 && entry.label === slugs[0],
-    )
-    const rest = prefixedVersion ? slugs.slice(1) : slugs
-    // The unprefixed tree IS the default version only when that version
-    // spans the locale root (directory ""); with a subdirectory default the
-    // unprefixed pages are unversioned and stay unprefixed everywhere.
-    const version =
-        prefixedVersion ??
-        activeVersions.find((entry) => entry.default && !entry.directory)
-    return locales.map((entry) => {
+
+    // Navigation can fall back across releases. Only advertise a translation
+    // to crawlers if the same mapping in reverse selects the original page.
+    const translate = (slugs: string[], active: T | undefined, entry: T) => {
+        const activeVersions =
+            active?.versionsManifest.filter(
+                (entry) => entry.href === undefined,
+            ) ?? []
+        const prefixedVersion = activeVersions.find(
+            (entry) => entry.directory.length > 0 && entry.label === slugs[0],
+        )
+        const rest = prefixedVersion ? slugs.slice(1) : slugs
+        // The unprefixed tree IS the default version only when that version
+        // spans the locale root (directory ""); with a subdirectory default the
+        // unprefixed pages are unversioned and stay unprefixed everywhere.
+        const version =
+            prefixedVersion ??
+            activeVersions.find((entry) => entry.default && !entry.directory)
+
         const localVersions = entry.versionsManifest.filter(
             (candidate) => candidate.href === undefined,
         )
         const sameLabel = localVersions.find(
-            (candidate) => candidate.label === version?.label,
+            (candidate) =>
+                candidate.label === version?.label &&
+                (candidate.default || candidate.directory.length > 0),
         )
         const targetDefault = localVersions.find(
             (candidate) => candidate.default,
@@ -122,15 +135,22 @@ export function localeCounterparts<
             : version && !version.default
               ? [version.label]
               : []
+
+        return [...versionSlugs, ...rest]
+    }
+    return locales.map((entry) => {
+        const target = translate(slugs, active, entry)
+        const reciprocal =
+            active !== undefined &&
+            translate(target, entry, active).join("/") === slugs.join("/")
         return {
             entry,
+            reciprocal,
             locale: entry.locale,
             default: entry.default,
-            url: `/${[
-                ...(entry.default ? [] : [entry.locale]),
-                ...versionSlugs,
-                ...rest,
-            ].join("/")}`,
+            url: `/${[...(entry.default ? [] : [entry.locale]), ...target].join(
+                "/",
+            )}`,
         }
     })
 }
