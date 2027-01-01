@@ -427,6 +427,54 @@ describe.skipIf(!runnable)("docs chrome layout", () => {
         60_000,
     )
 
+    it("serves self-contained OpenAPI references in agent Markdown", async () => {
+        const url = `${servers.get("acme")?.baseUrl}/api-reference/payments/create-a-payment`
+        const response = await fetch(`${url}.md`)
+        expect(response.status).toBe(200)
+        const markdown = await response.text()
+        const json = markdown.match(/```json\n([\s\S]*?)\n```/)?.[1]
+        if (!json) throw new Error("no OpenAPI JSON in agent Markdown")
+        expect(JSON.parse(json)).toMatchObject({
+            components: {
+                schemas: {
+                    NewPayment: {
+                        type: "object",
+                        required: ["amount", "currency"],
+                    },
+                },
+            },
+            requestBody: {
+                content: {
+                    "application/json": {
+                        schema: { $ref: "#/components/schemas/NewPayment" },
+                    },
+                },
+            },
+            responses: {
+                "201": {
+                    content: {
+                        "application/json": {
+                            schema: {
+                                allOf: [
+                                    { $ref: "#/components/schemas/NewPayment" },
+                                    {
+                                        type: "object",
+                                        required: ["id", "status"],
+                                    },
+                                ],
+                            },
+                        },
+                    },
+                },
+            },
+        })
+        const negotiated = await fetch(url, {
+            headers: { Accept: "text/markdown" },
+        })
+        expect(negotiated.status).toBe(200)
+        expect(await negotiated.text()).toContain(json)
+    })
+
     it("an API page with the example rail ends after its content", async () => {
         const context = await browser.newContext({
             viewport: { width: 1440, height: 900 },

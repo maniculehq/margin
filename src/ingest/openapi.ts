@@ -14,6 +14,7 @@ import {
     type VersionsManifest,
 } from "../types/docs"
 import type { CompiledDocsMeta, CompiledDocsPage } from "./compile"
+import { createAgentSchemaRefs, resolvePointer } from "./openapi-refs"
 import type { DocsViolation } from "./validate"
 
 /**
@@ -427,38 +428,6 @@ function derefPathItem(root: unknown, node: unknown): unknown {
     return node
 }
 
-/** JSON-pointer lookup for a local "#/..." ref. */
-function resolvePointer(root: unknown, ref: string): unknown {
-    let node = root
-    for (const raw of ref.slice(2).split("/")) {
-        const key = raw.replaceAll("~1", "/").replaceAll("~0", "~")
-        if (typeof node !== "object" || node === null) return undefined
-        node = Object.entries(node).find(([k]) => k === key)?.[1]
-    }
-    return node
-}
-
-/**
- * Inline local $refs for the agent-markdown rendering (the served page
- * dereferences client-side on its own). Cycles stop at the re-entered ref —
- * the pointer string stays as the marker.
- */
-function inlineRefs(root: unknown, node: unknown, stack: Set<string>): unknown {
-    if (Array.isArray(node)) return node.map((n) => inlineRefs(root, n, stack))
-    if (typeof node !== "object" || node === null) return node
-    const entries = Object.entries(node)
-    const ref = entries.find(([k, v]) => k === "$ref" && typeof v === "string")
-    if (ref && typeof ref[1] === "string" && ref[1].startsWith("#/")) {
-        if (stack.has(ref[1])) return { $ref: ref[1], circular: true }
-        const target = resolvePointer(root, ref[1])
-        if (target === undefined) return node
-        return inlineRefs(root, target, new Set([...stack, ref[1]]))
-    }
-    return Object.fromEntries(
-        entries.map(([k, v]) => [k, inlineRefs(root, v, stack)]),
-    )
-}
-
 const operationShapeSchema = z
     .object({
         summary: z.string().optional(),
@@ -592,9 +561,19 @@ export function operationMarkdownBody(
         typeof pathItem === "object" && pathItem !== null
             ? Object.entries(pathItem).find(([k]) => k === method)?.[1]
             : undefined
-    const operation = operationShapeSchema.safeParse(
-        inlineRefs(document, rawOperation, new Set()),
+    const rawInheritedParams =
+        typeof pathItem === "object" &&
+        pathItem !== null &&
+        "parameters" in pathItem &&
+        Array.isArray(pathItem.parameters)
+            ? pathItem.parameters
+            : []
+    const refs = createAgentSchemaRefs(
+        document,
+        rawOperation,
+        rawInheritedParams,
     )
+    const operation = operationShapeSchema.safeParse(refs.inline(rawOperation))
     const lines: string[] = [
         "webhook" in target
             ? `\`${method.toUpperCase()}\` webhook \`${target.webhook}\``
@@ -617,16 +596,28 @@ export function operationMarkdownBody(
         )
 
     // Path-item-level parameters apply to every operation under the path.
-    const inheritedParams =
-        typeof pathItem === "object" &&
-        pathItem !== null &&
-        "parameters" in pathItem &&
-        Array.isArray(pathItem.parameters)
-            ? inlineRefs(document, pathItem.parameters, new Set())
-            : []
+    const inheritedParams = refs.inline(rawInheritedParams)
+    // OpenAPI identifies a parameter by its name and location. An operation
+    // replaces an inherited parameter with the same identity, but retains the
+    // other inherited parameters.
+    const parameterIdentity = (value: unknown): string | undefined => {
+        const parsed = z
+            .object({ name: z.string(), in: z.string() })
+            .safeParse(value)
+        return parsed.success
+            ? JSON.stringify([parsed.data.name, parsed.data.in])
+            : undefined
+    }
+    const operationParams = op.parameters ?? []
+    const overrides = new Set(operationParams.map(parameterIdentity))
     const parameters = [
-        ...(Array.isArray(inheritedParams) ? inheritedParams : []),
-        ...(op.parameters ?? []),
+        ...(Array.isArray(inheritedParams) ? inheritedParams : []).filter(
+            (param) => {
+                const identity = parameterIdentity(param)
+                return identity === undefined || !overrides.has(identity)
+            },
+        ),
+        ...operationParams,
     ]
     // Operations without their own security inherit the document default.
     const security =
@@ -687,11 +678,13 @@ export function operationMarkdownBody(
     if (servers) detail.servers = servers
     if (security) detail.security = security
     if (Object.keys(usedSchemes).length > 0)
-        detail.securitySchemes = inlineRefs(document, usedSchemes, new Set())
+        detail.securitySchemes = refs.inline(usedSchemes, "opaque")
     if (parameters.length) detail.parameters = parameters
     if (op.requestBody !== undefined) detail.requestBody = op.requestBody
     if (op.responses) detail.responses = op.responses
     if (includeSchema && Object.keys(detail).length > 0) {
+        const schemas = refs.definitions(detail)
+        if (Object.keys(schemas).length) detail.components = { schemas }
         lines.push(
             "",
             "## OpenAPI",

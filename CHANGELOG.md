@@ -115,6 +115,11 @@ Semantic Versioning once a stable public API is published.
   pages retain their `hreflang` alternates.
 - MCP and the agent context bundle extract code examples from the authored
   agent rendition when one is present.
+- Generated OpenAPI agent Markdown retains local schema constraints and
+  defaults beside a reference in OpenAPI 3.1 and 3.2, including streaming item
+  schemas in 3.2, and shows operation-level parameters instead of the inherited
+  definitions they override. Shared schema definitions remain available as local
+  references in the same agent Markdown JSON block.
 - The open assistant panel stays below the docs header and ends at the
   bottom of the window. It used to be a header's height too tall, which hid
   the question box until the page was scrolled, and it slid under the header

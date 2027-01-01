@@ -143,6 +143,608 @@ describe("generated OpenAPI agent markdown", () => {
         return page
     }
 
+    function operationJson(markdown: string | null | undefined): unknown {
+        const json = markdown?.match(/```json\n([\s\S]*?)\n```/)?.[1]
+        if (!json) throw new Error("no OpenAPI JSON in agent markdown")
+        return JSON.parse(json)
+    }
+
+    it("keeps OpenAPI 3.1 schema reference siblings in request and response docs", async () => {
+        const page = await compileOpenapi(
+            JSON.stringify({
+                openapi: "3.1.0",
+                info: { title: "Orbit", version: "1.0.0" },
+                components: {
+                    schemas: {
+                        Currency: { type: "string", enum: ["USD", "EUR"] },
+                        Quantity: { type: "integer", minimum: 1 },
+                    },
+                },
+                paths: {
+                    "/quotes": {
+                        post: {
+                            operationId: "createQuote",
+                            requestBody: {
+                                content: {
+                                    "application/json": {
+                                        schema: {
+                                            type: "object",
+                                            properties: {
+                                                currency: {
+                                                    $ref: "#/components/schemas/Currency",
+                                                    default: "USD",
+                                                    description:
+                                                        "Quote currency",
+                                                },
+                                                quantity: {
+                                                    $ref: "#/components/schemas/Quantity",
+                                                    maximum: 10,
+                                                },
+                                                plain: {
+                                                    $ref: "#/components/schemas/Quantity",
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                            responses: {
+                                "200": {
+                                    description: "Quantities",
+                                    headers: {
+                                        schema: {
+                                            schema: {
+                                                $ref: "#/components/schemas/Quantity",
+                                                maximum: 12,
+                                            },
+                                        },
+                                    },
+                                    content: {
+                                        "application/json": {
+                                            schema: {
+                                                type: "array",
+                                                items: {
+                                                    $ref: "#/components/schemas/Quantity",
+                                                    minimum: 2,
+                                                    allOf: [{ maximum: 10 }],
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            }),
+        )
+        expect(operationJson(page.processedMarkdown)).toMatchObject({
+            components: {
+                schemas: { Quantity: { type: "integer", minimum: 1 } },
+            },
+            requestBody: {
+                content: {
+                    "application/json": {
+                        schema: {
+                            properties: {
+                                currency: {
+                                    allOf: [
+                                        {
+                                            type: "string",
+                                            enum: ["USD", "EUR"],
+                                        },
+                                    ],
+                                    default: "USD",
+                                    description: "Quote currency",
+                                },
+                                quantity: {
+                                    allOf: [
+                                        {
+                                            $ref: "#/components/schemas/Quantity",
+                                        },
+                                    ],
+                                    maximum: 10,
+                                },
+                                plain: {
+                                    $ref: "#/components/schemas/Quantity",
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+            responses: {
+                "200": {
+                    headers: {
+                        schema: {
+                            schema: {
+                                allOf: [
+                                    { $ref: "#/components/schemas/Quantity" },
+                                ],
+                                maximum: 12,
+                            },
+                        },
+                    },
+                    content: {
+                        "application/json": {
+                            schema: {
+                                items: {
+                                    minimum: 2,
+                                    allOf: [
+                                        {
+                                            $ref: "#/components/schemas/Quantity",
+                                        },
+                                        { maximum: 10 },
+                                    ],
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        })
+    })
+
+    it.each([
+        {
+            version: "3.1.0",
+            mediaType: "application/json",
+            schemaKey: "schema",
+        },
+        {
+            version: "3.2.0",
+            mediaType: "application/json-seq",
+            schemaKey: "itemSchema",
+        },
+    ])(
+        "includes referenced definitions for ordinary reuse and recursion in $version",
+        async ({ version, mediaType, schemaKey }) => {
+            const page = await compileOpenapi(
+                JSON.stringify({
+                    openapi: version,
+                    info: { title: "Orbit", version: "1.0.0" },
+                    components: {
+                        schemas: {
+                            Address: {
+                                type: "object",
+                                properties: {
+                                    postalCode: {
+                                        $ref: "#/components/schemas/PostalCode",
+                                    },
+                                },
+                            },
+                            PostalCode: { type: "string" },
+                            Category: {
+                                type: "object",
+                                properties: {
+                                    parent: {
+                                        $ref: "#/components/schemas/Category",
+                                    },
+                                },
+                            },
+                            Unused: { type: "integer" },
+                        },
+                    },
+                    paths: {
+                        "/orders": {
+                            get: {
+                                operationId: "getOrders",
+                                responses: {
+                                    "200": {
+                                        description: "Order",
+                                        content: {
+                                            [mediaType]: {
+                                                [schemaKey]: {
+                                                    type: "object",
+                                                    properties: {
+                                                        billing: {
+                                                            $ref: "#/components/schemas/Address",
+                                                        },
+                                                        shipping: {
+                                                            $ref: "#/components/schemas/Address",
+                                                        },
+                                                        category: {
+                                                            $ref: "#/components/schemas/Category",
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                }),
+            )
+            const json = operationJson(page.processedMarkdown)
+            expect(json).toMatchObject({
+                components: {
+                    schemas: {
+                        Address: {
+                            type: "object",
+                            properties: {
+                                postalCode: {
+                                    $ref: "#/components/schemas/PostalCode",
+                                },
+                            },
+                        },
+                        PostalCode: { type: "string" },
+                        Category: {
+                            type: "object",
+                            properties: {
+                                parent: {
+                                    $ref: "#/components/schemas/Category",
+                                },
+                            },
+                        },
+                    },
+                },
+                responses: {
+                    "200": {
+                        content: {
+                            [mediaType]: {
+                                [schemaKey]: {
+                                    properties: {
+                                        billing: {
+                                            $ref: "#/components/schemas/Address",
+                                        },
+                                        shipping: {
+                                            $ref: "#/components/schemas/Address",
+                                        },
+                                        category: {
+                                            $ref: "#/components/schemas/Category",
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            })
+            expect(page.processedMarkdown).not.toContain("Unused")
+        },
+    )
+
+    it.each([
+        {
+            version: "3.2.0",
+            mediaType: "application/json",
+            schemaKey: "schema",
+        },
+        {
+            version: "3.2.1",
+            mediaType: "application/json",
+            schemaKey: "schema",
+        },
+        {
+            version: "3.2.0",
+            mediaType: "application/json-seq",
+            schemaKey: "itemSchema",
+        },
+    ])(
+        "keeps OpenAPI $version $schemaKey reference siblings",
+        async ({ version, mediaType, schemaKey }) => {
+            const page = await compileOpenapi(
+                JSON.stringify({
+                    openapi: version,
+                    info: { title: "Orbit", version: "1.0.0" },
+                    components: {
+                        schemas: {
+                            Quantity: { type: "integer", minimum: 1 },
+                        },
+                    },
+                    paths: {
+                        "/quotes": {
+                            get: {
+                                operationId: "listQuotes",
+                                responses: {
+                                    "200": {
+                                        description: "Quantities",
+                                        content: {
+                                            [mediaType]: {
+                                                [schemaKey]: {
+                                                    $ref: "#/components/schemas/Quantity",
+                                                    maximum: 10,
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                }),
+            )
+            expect(operationJson(page.processedMarkdown)).toMatchObject({
+                responses: {
+                    "200": {
+                        content: {
+                            [mediaType]: {
+                                [schemaKey]: {
+                                    allOf: [{ type: "integer", minimum: 1 }],
+                                    maximum: 10,
+                                },
+                            },
+                        },
+                    },
+                },
+            })
+        },
+    )
+
+    it("keeps OpenAPI 3.0 reference siblings ignored and plain refs inlined", async () => {
+        const page = await compileOpenapi(
+            JSON.stringify({
+                openapi: "3.0.3",
+                info: { title: "Orbit", version: "1.0.0" },
+                components: {
+                    schemas: { Quantity: { type: "integer", minimum: 1 } },
+                },
+                paths: {
+                    "/quotes": {
+                        get: {
+                            operationId: "listQuotes",
+                            responses: {
+                                "200": {
+                                    description: "ok",
+                                    content: {
+                                        "application/json": {
+                                            schema: {
+                                                type: "object",
+                                                properties: {
+                                                    plain: {
+                                                        $ref: "#/components/schemas/Quantity",
+                                                    },
+                                                    withSibling: {
+                                                        $ref: "#/components/schemas/Quantity",
+                                                        maximum: 10,
+                                                    },
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            }),
+        )
+        const expected = { type: "integer", minimum: 1 }
+        expect(operationJson(page.processedMarkdown)).toMatchObject({
+            responses: {
+                "200": {
+                    content: {
+                        "application/json": {
+                            schema: {
+                                properties: {
+                                    plain: expected,
+                                    withSibling: expected,
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        })
+        expect(page.processedMarkdown).not.toContain('"maximum"')
+        expect(page.processedMarkdown).not.toContain('"allOf"')
+    })
+
+    it("preserves escaped component schema names in retained references", async () => {
+        const name = "Order~Draft/Line"
+        const ref = { $ref: "#/components/schemas/Order~0Draft~1Line" }
+        const definition = { type: "string", minLength: 1 }
+        const page = await compileOpenapi(
+            JSON.stringify({
+                openapi: "3.1.0",
+                info: { title: "Orbit", version: "1.0.0" },
+                components: { schemas: { [name]: definition } },
+                paths: {
+                    "/orders": {
+                        get: {
+                            operationId: "getOrders",
+                            responses: {
+                                "200": {
+                                    description: "ok",
+                                    content: {
+                                        "application/json": {
+                                            schema: {
+                                                type: "object",
+                                                properties: {
+                                                    first: ref,
+                                                    second: ref,
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            }),
+        )
+        expect(operationJson(page.processedMarkdown)).toEqual({
+            responses: {
+                "200": {
+                    description: "ok",
+                    content: {
+                        "application/json": {
+                            schema: {
+                                type: "object",
+                                properties: { first: ref, second: ref },
+                            },
+                        },
+                    },
+                },
+            },
+            components: { schemas: { [name]: definition } },
+        })
+    })
+
+    it.each([16, 17])(
+        "keeps a single-use schema chain of %i references resolvable",
+        async (length) => {
+            const schemaRef = (index: number) => ({
+                $ref: `#/components/schemas/Value${index}`,
+            })
+            const leaf = { type: "string" }
+            const schemas = Object.fromEntries(
+                Array.from({ length }, (_, index) => [
+                    `Value${index}`,
+                    index === length - 1 ? leaf : schemaRef(index + 1),
+                ]),
+            )
+            const page = await compileOpenapi(
+                JSON.stringify({
+                    openapi: "3.1.0",
+                    info: { title: "Orbit", version: "1.0.0" },
+                    components: { schemas },
+                    paths: {
+                        "/values": {
+                            get: {
+                                operationId: "getValues",
+                                responses: {
+                                    "200": {
+                                        description: "ok",
+                                        content: {
+                                            "application/json": {
+                                                schema: schemaRef(0),
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                }),
+            )
+            expect(operationJson(page.processedMarkdown)).toEqual({
+                responses: {
+                    "200": {
+                        description: "ok",
+                        content: {
+                            "application/json": {
+                                schema: length === 16 ? leaf : schemaRef(16),
+                            },
+                        },
+                    },
+                },
+                ...(length === 17
+                    ? { components: { schemas: { Value16: leaf } } }
+                    : {}),
+            })
+        },
+    )
+
+    it("retains schemas shared exclusively by inherited and operation parameters", async () => {
+        const ref = { $ref: "#/components/schemas/Region" }
+        const definition = { type: "string", enum: ["us", "eu"] }
+        const inherited = { name: "region", in: "query", schema: ref }
+        const operation = { name: "destination", in: "query", schema: ref }
+        const page = await compileOpenapi(
+            JSON.stringify({
+                openapi: "3.1.0",
+                info: { title: "Orbit", version: "1.0.0" },
+                components: {
+                    schemas: {
+                        Region: definition,
+                        Unused: { type: "integer" },
+                    },
+                    parameters: {
+                        Region: inherited,
+                        Destination: operation,
+                    },
+                },
+                paths: {
+                    "/orders": {
+                        parameters: [
+                            { $ref: "#/components/parameters/Region" },
+                        ],
+                        get: {
+                            operationId: "getOrders",
+                            parameters: [
+                                { $ref: "#/components/parameters/Destination" },
+                            ],
+                            responses: { "200": { description: "ok" } },
+                        },
+                    },
+                },
+            }),
+        )
+        expect(operationJson(page.processedMarkdown)).toEqual({
+            parameters: [inherited, operation],
+            responses: { "200": { description: "ok" } },
+            components: { schemas: { Region: definition } },
+        })
+    })
+
+    it("keeps inherited parameters unless the operation overrides the same name and location", async () => {
+        const page = await compileOpenapi(
+            JSON.stringify({
+                openapi: "3.1.0",
+                info: { title: "Orbit", version: "1.0.0" },
+                components: {
+                    parameters: {
+                        Limit: {
+                            name: "limit",
+                            in: "query",
+                            schema: { type: "integer", maximum: 100 },
+                        },
+                        SmallLimit: {
+                            name: "limit",
+                            in: "query",
+                            schema: { type: "integer", maximum: 10 },
+                        },
+                    },
+                },
+                paths: {
+                    "/quotes": {
+                        parameters: [
+                            { $ref: "#/components/parameters/Limit" },
+                            {
+                                name: "cursor",
+                                in: "query",
+                                schema: { type: "string" },
+                            },
+                            {
+                                name: "limit",
+                                in: "header",
+                                schema: { type: "string" },
+                            },
+                        ],
+                        get: {
+                            operationId: "listQuotes",
+                            parameters: [
+                                { $ref: "#/components/parameters/SmallLimit" },
+                                {
+                                    name: "sort",
+                                    in: "query",
+                                    schema: { type: "string" },
+                                },
+                            ],
+                            responses: { "200": { description: "ok" } },
+                        },
+                    },
+                },
+            }),
+        )
+        expect(operationJson(page.processedMarkdown)).toMatchObject({
+            parameters: [
+                { name: "cursor", in: "query", schema: { type: "string" } },
+                { name: "limit", in: "header", schema: { type: "string" } },
+                {
+                    name: "limit",
+                    in: "query",
+                    schema: { type: "integer", maximum: 10 },
+                },
+                { name: "sort", in: "query", schema: { type: "string" } },
+            ],
+        })
+    })
+
     const spec = JSON.stringify({
         openapi: "3.1.0",
         info: { title: "Orbit", version: "2.0.0" },

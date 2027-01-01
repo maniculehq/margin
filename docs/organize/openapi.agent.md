@@ -2,6 +2,8 @@
 
 Generate navigable endpoint pages and a request playground from a local OpenAPI specification. Use this workflow to publish API operations without writing endpoint MDX files.
 
+OpenAPI 3.1 and 3.2 agent Markdown may retain local schema references with their definitions under `components.schemas` in the same JSON block. Consumers can resolve those references locally; ordinary inline schemas remain supported.
+
 ## Do this
 
 Save the following document as `openapi.yaml` in the configured docs root, beside `docs.json`. Replace `https://api.example.com` with the public API URL before sending a playground request; the specification does not implement an API.
