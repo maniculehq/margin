@@ -213,3 +213,49 @@ test.skipIf(!hasDocsDb)(
         }
     },
 )
+
+test.skipIf(!hasDocsDb)(
+    "retries a reset primary connection when the replica lacks a version",
+    async () => {
+        const ids = newIds()
+        await seedVersion(db, ids, "Published")
+        let primaryReads = 0
+        const rows = await readOnReplica(
+            async (client) => {
+                if (client === db && ++primaryReads === 1) {
+                    throw new Error("version read failed", {
+                        cause: Object.assign(new Error("read ECONNRESET"), {
+                            code: "ECONNRESET",
+                        }),
+                    })
+                }
+                return client
+                    .select({ id: schema.docsContentVersion.id })
+                    .from(schema.docsContentVersion)
+                    .where(eq(schema.docsContentVersion.id, ids.versionId))
+            },
+            (found) => found.length === 0,
+        )
+        expect(primaryReads).toBe(2)
+        expect(rows).toEqual([{ id: ids.versionId }])
+    },
+)
+
+test.skipIf(!hasDocsDb)(
+    "propagates a second reset on a primary-only version read",
+    async () => {
+        vi.stubEnv("DATABASE_REPLICA_URL", "")
+        const reset = Object.assign(new Error("read ECONNRESET"), {
+            code: "ECONNRESET",
+        })
+        const read = vi.fn(async () => {
+            throw reset
+        })
+        try {
+            await expect(readOnReplica(read, () => false)).rejects.toBe(reset)
+            expect(read).toHaveBeenCalledTimes(2)
+        } finally {
+            vi.unstubAllEnvs()
+        }
+    },
+)
