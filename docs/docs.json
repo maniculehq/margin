@@ -1,8 +1,37 @@
 {
     "name": "Margin",
     "description": "Agent-ready Markdown and MDX documentation, hosted free on Manicule or self-hosted.",
+    "theme": "almond",
+    "logo": {
+        "light": "/logo/light.svg",
+        "dark": "/logo/dark.svg"
+    },
+    "favicon": "/favicon.svg",
+    "icons": { "library": "lucide" },
     "colors": {
-        "primary": "#2563EB"
+        "primary": "#0F5A3C",
+        "light": "#83D9AF"
+    },
+    "fonts": {
+        "body": { "family": "Host Grotesk" },
+        "heading": { "family": "Funnel Display" },
+        "mono": { "family": "Fira Code" }
+    },
+    "search": {
+        "prompt": "Search Margin docs"
+    },
+    "navbar": {
+        "links": [
+            {
+                "label": "GitHub",
+                "href": "https://github.com/maniculehq/margin"
+            }
+        ],
+        "primary": {
+            "type": "button",
+            "label": "Deploy free",
+            "href": "https://app.manicule.com/onboard?product=margin"
+        }
     },
     "navigation": {
         "tabs": [
@@ -11,6 +40,7 @@
                 "groups": [
                     {
                         "group": "Get started",
+                        "icon": "compass",
                         "pages": [
                             "index",
                             "quickstart",
@@ -20,6 +50,7 @@
                     },
                     {
                         "group": "Create content",
+                        "icon": "pencil-line",
                         "pages": [
                             "content/pages",
                             "content/navigation",
@@ -37,6 +68,7 @@
                     },
                     {
                         "group": "Customize your site",
+                        "icon": "palette",
                         "pages": [
                             "settings/docs-json",
                             "customize/themes",
@@ -50,6 +82,7 @@
                     },
                     {
                         "group": "Versions, languages, and APIs",
+                        "icon": "layers",
                         "pages": [
                             "organize/versions",
                             "organize/languages",
@@ -58,6 +91,7 @@
                     },
                     {
                         "group": "Deploy",
+                        "icon": "cloud-upload",
                         "pages": [
                             "deploy/manicule",
                             "deploy/vercel",
@@ -69,6 +103,7 @@
                     },
                     {
                         "group": "Agent-ready docs",
+                        "icon": "bot",
                         "pages": [
                             "agents/overview",
                             "agents/markdown",
@@ -82,6 +117,7 @@
                     },
                     {
                         "group": "Extend Margin",
+                        "icon": "puzzle",
                         "pages": ["extend/extensions", "extend/security"]
                     }
                 ]
@@ -89,6 +125,21 @@
         ]
     },
     "x-margin": {
+        "tokens": {
+            "background": { "light": "#FFFFFF", "dark": "#111214" },
+            "foreground": { "light": "#111214", "dark": "#F4F5F6" },
+            "card": { "light": "#F4F5F6", "dark": "#1B1D20" },
+            "card-foreground": { "light": "#111214", "dark": "#F4F5F6" },
+            "muted": { "light": "#F4F5F6", "dark": "#222428" },
+            "muted-foreground": { "light": "#606267", "dark": "#B3B6BC" },
+            "secondary": { "light": "#EEEFF1", "dark": "#292C30" },
+            "secondary-foreground": { "light": "#111214", "dark": "#F4F5F6" },
+            "popover": { "light": "#FFFFFF", "dark": "#1B1D20" },
+            "popover-foreground": { "light": "#111214", "dark": "#F4F5F6" },
+            "accent": { "light": "#E7EFEC", "dark": "#20382E" },
+            "accent-foreground": { "light": "#0F5A3C", "dark": "#83D9AF" },
+            "border": { "light": "#DEDEDE", "dark": "#35383D" }
+        },
         "search": {
             "mode": "static"
         }
