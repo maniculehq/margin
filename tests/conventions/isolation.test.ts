@@ -89,6 +89,10 @@ const ALLOWED_SVG_LITERALS = new Set<string>([
     // The Images page shows an inline SVG as an authoring example.
     "docs/content/media.agent.md",
     "docs/content/media.mdx",
+    // Standalone brand assets referenced by the bundled site's docs.json.
+    "docs/favicon.svg",
+    "docs/logo/dark.svg",
+    "docs/logo/light.svg",
     "tests/docs-query-counts.test.ts",
     "tests/fixtures/mintlify-verbatim/logo/dark.svg",
     "tests/fixtures/mintlify-verbatim/logo/light.svg",
