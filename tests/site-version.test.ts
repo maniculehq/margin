@@ -317,7 +317,9 @@ describe.skipIf(!hasDocsDb)("version selectors", () => {
             expect(isRedirect(thrown)).toBe(true)
             expect(thrown).toMatchObject({
                 status: 308,
-                options: { href: `https://${canonical}/docs/og/docs/guide?tab=1` },
+                options: {
+                    href: `https://${canonical}/docs/og/docs/guide?tab=1`,
+                },
             })
         } finally {
             resolutions.delete(alias)
