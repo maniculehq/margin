@@ -1,4 +1,4 @@
-import { createFileRoute, isNotFound } from "@tanstack/react-router"
+import { createFileRoute, isNotFound, isRedirect } from "@tanstack/react-router"
 import { and, eq, inArray } from "drizzle-orm"
 import { LRUCache } from "lru-cache"
 import { z } from "zod"
@@ -494,8 +494,8 @@ export async function getDocsOgImage(input: {
             },
         })
     } catch (error) {
-        // A host naming no site is a 404 (start.ts), not a render failure.
-        if (isNotFound(error)) throw error
+        // Let the router handle unknown sites and canonical-host redirects.
+        if (isNotFound(error) || isRedirect(error)) throw error
         // A silent 404 here hid a missing-module failure in prod
         // for months — render errors must be loud and observable.
         captureException(error, { request })
