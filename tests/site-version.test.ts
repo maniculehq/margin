@@ -12,6 +12,7 @@ import { describe, expect, test, vi } from "vitest"
 import { db, schema } from "@/db"
 import type { SiteResolution } from "@/extensions/types"
 import { resolveSiteVersion } from "@/lib/source"
+import { getDocsOgImage } from "@/routes/og/docs/$"
 import { hasDocsDb, requestFor } from "./context"
 
 const resolutions = vi.hoisted(() => new Map<string, SiteResolution>())
@@ -291,6 +292,34 @@ describe.skipIf(!hasDocsDb)("version selectors", () => {
             ).toBe(`http://${canonical}/guide?tab=1`)
         } finally {
             resolutions.delete(canonical)
+            resolutions.delete(alias)
+            await dropSite(id)
+        }
+    })
+
+    test("an OG image on an alias preserves the canonical redirect", async () => {
+        const { id, site } = await seedSite()
+        const alias = `alias-${site.slug}.selector.test`
+        const canonical = `${site.slug}.selector.test`
+        resolutions.set(alias, {
+            site,
+            versionSelector: "current",
+            preview: false,
+            canonicalHost: canonical,
+            basePath: "/docs",
+            publicOrigin: `https://${canonical}`,
+        })
+        try {
+            const thrown: unknown = await getDocsOgImage({
+                request: requestFor(alias, "/og/docs/guide?tab=1"),
+                params: { _splat: "guide" },
+            }).catch((error: unknown) => error)
+            expect(isRedirect(thrown)).toBe(true)
+            expect(thrown).toMatchObject({
+                status: 308,
+                options: { href: `https://${canonical}/docs/og/docs/guide?tab=1` },
+            })
+        } finally {
             resolutions.delete(alias)
             await dropSite(id)
         }
